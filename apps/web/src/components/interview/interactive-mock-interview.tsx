@@ -785,7 +785,7 @@ export function InteractiveMockInterview() {
                 Want Unlimited Company Mock Interviews & 1-on-1 Socratic Rubrics?
               </h4>
               <p className="text-xs text-soft mt-0.5">
-                Unlock unlimited AI interview turns for Amazon, Google, Flipkart, and TCS with CodeOrbit Pro (from ₹499/mo).
+                Practice original 2025–2026 engineering scenarios &amp; deep JD matching with Sprint Pass (₹299 one-time).
               </p>
             </div>
             <Link

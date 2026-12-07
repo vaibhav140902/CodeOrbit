@@ -1,0 +1,8 @@
+{
+  "branch": "reset/v2-market-launch",
+  "base": "5993ce07bfe8bcdfc2e67d7b7865b65603ecb5ae",
+  "loop_iteration": 1,
+  "phase": "approved",
+  "ceo_verdict": "APPROVED_FOR_PREVIEW_DEPLOY",
+  "worktree": "../codeorbit-v2-clean.nosync"
+}

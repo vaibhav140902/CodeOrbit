@@ -345,7 +345,8 @@ export const platformApi = {
   },
   async updateViewerPreferences(input: ViewerPreferencesInput): Promise<ViewerPreferences> {
     const payload = viewerPreferencesInputSchema.parse(input);
-    return postJson("/api/platform/preferences", payload, viewerPreferencesSchema);
+    const response = await callFunction<ViewerPreferencesInput, ViewerPreferences>("updateViewerPreferences", payload);
+    return viewerPreferencesSchema.parse(response);
   },
   async getRecruiterBetaWorkspace(): Promise<RecruiterBetaWorkspace> {
     return getJson("/api/platform/recruiter/workspace", recruiterBetaWorkspaceSchema);

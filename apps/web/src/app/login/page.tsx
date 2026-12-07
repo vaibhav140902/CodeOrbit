@@ -1,13 +1,3 @@
-import type { Metadata } from "next";
-import { LoginForm } from "@/components/auth/login-form";
-import { buildMetadata } from "@/lib/site-config";
-
-export const metadata: Metadata = buildMetadata({
-  title: "Login | CodeOrbit",
-  description: "Sign in to access your private readiness, resume, interview, and application workspace.",
-  path: "/login",
-});
-
-export default function LoginPage() {
-  return <LoginForm />;
-}
+import {V2Page} from "@/components/v2/page";
+import {LoginChoices} from "@/components/v2/workflows";
+export default function Page(){return <V2Page eyebrow='Your private workspace' title='Continue with your account.' description='Choose what to share. Practice and private feedback do not require a public profile.'><LoginChoices/></V2Page>}

@@ -30,6 +30,10 @@ const FORBIDDEN_PATTERNS = [
     description: "Unsourced salary claim '₹7–9 LPA' (violates Finding A6)",
   },
   {
+    regex: /₹499|₹1,499/i,
+    description: "Stale V1 student pass pricing ₹499 / ₹1,499 (must use unified ₹99/₹299/₹799)",
+  },
+  {
     regex: /9 Localized Company Profiles/i,
     description: "Mismatched '9 Localized Company Profiles' when only 8 are implemented (violates Finding A6)",
   },

@@ -8,6 +8,7 @@ import {
 } from "@/lib/server/rate-limit";
 import { executeWithJudge0, Judge0ExecutionResult } from "@/lib/server/judge0";
 import { wrapCodeForExecution } from "@/lib/server/code-harness";
+import { store, digest, hasSupabaseEnv } from "@/lib/server/v2-store";
 import { recordSubmissionData } from "@/lib/server/platform-data";
 import { requireAuth, AuthenticationError } from "@/lib/server/auth-guard";
 import { getProblemTestSuite } from "@/lib/server/problem-test-suites";
@@ -33,6 +34,7 @@ export async function POST(request: NextRequest) {
     const input = submitSchema.parse(await request.json());
     const sourceCode = wrapCodeForExecution(input.problemId, input.language, input.submission);
     const testCases = getProblemTestSuite(input.problemId);
+    if (!testCases.length) return NextResponse.json({message:"Only canonical problems can produce verified submissions."},{status:400});
 
     let finalResult: Judge0ExecutionResult;
 
@@ -99,27 +101,36 @@ export async function POST(request: NextRequest) {
         }
       }
     } else {
-      // Fallback for custom or unseeded problems
-      finalResult = await executeWithJudge0({
-        language: input.language,
-        sourceCode: input.submission,
-        stdin: input.stdin,
-        expectedOutput: input.expectedOutput,
-      });
+      throw new Error("Canonical tests are required.");
     }
 
     let persistedId: string | null = null;
     if (viewer.uid || viewer.email) {
-      const persisted = await recordSubmissionData(viewer, {
-        problemId: input.problemId,
-        language: input.language,
-        status: finalResult.status,
-        runtimeMs: finalResult.timeSeconds ? parseFloat(finalResult.timeSeconds) * 1000 : null,
-        memoryKb: finalResult.memoryKb,
-        sourceCode: input.submission,
-        passed: finalResult.passed ?? undefined,
-      });
-      persistedId = persisted?.id ?? null;
+      if (hasSupabaseEnv()) {
+        const rows = await store<{ id: string }[]>("v2_submissions", {
+          method: "POST",
+          body: JSON.stringify({
+            user_id: viewer.uid,
+            problem_id: input.problemId,
+            language: input.language,
+            status: finalResult.status,
+            passed: finalResult.passed === true,
+            source_hash: digest(input.submission),
+          }),
+        });
+        persistedId = rows[0]?.id ?? null;
+      } else if (process.env.NODE_ENV !== "production" || process.env.ALLOW_DEV_HEADER_AUTH === "true") {
+        const saved = await recordSubmissionData(viewer, {
+          problemId: input.problemId,
+          language: input.language,
+          status: finalResult.status,
+          runtimeMs: Math.round(Number(finalResult.timeSeconds || 0) * 1000),
+          memoryKb: finalResult.memoryKb,
+          sourceCode: input.submission,
+          passed: finalResult.passed === true,
+        }).catch(() => null);
+        persistedId = saved?.id ?? null;
+      }
     }
 
     return NextResponse.json({

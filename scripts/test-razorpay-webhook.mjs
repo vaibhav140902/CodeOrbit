@@ -6,13 +6,13 @@ import path from "node:path";
 const WEBHOOK_SECRET = "codeorbit2026vaibhavsecurewebhook12345";
 const BILLING_PLANS_MAP = {
   "premium-monthly": {
-    name: "30-Day Sprint Pass",
-    amountPaise: 49900,
+    name: "Sprint Pass",
+    amountPaise: 29900,
     validityDays: 30,
   },
   "premium-lifetime": {
-    name: "4-Month Season Pass",
-    amountPaise: 149900,
+    name: "Season Pass",
+    amountPaise: 79900,
     validityDays: 120,
   },
 };
@@ -116,6 +116,7 @@ function processPaymentEvent(event, storePath) {
     store.subscriptions.push(subRecord);
   }
 
+  fs.mkdirSync(path.dirname(storePath), { recursive: true });
   fs.writeFileSync(storePath, JSON.stringify(store, null, 2), "utf8");
   return { status: "active", planId, validUntil, userId: user.id };
 }
@@ -140,7 +141,7 @@ async function runTest() {
         entity: {
           id: paymentId,
           entity: "payment",
-          amount: 149900,
+          amount: 29900,
           currency: "INR",
           status: "captured",
           order_id: orderId,

@@ -1,98 +1,90 @@
 /**
- * CodeOrbit Single Source of Truth Configuration
- * 
- * Every metric, plan name, price, and claim must be defined here or computed
- * directly from data to prevent discrepancies across the homepage, pricing,
- * and roaster components.
+ * CodeOrbit Single Source of Truth Configuration (V2)
  */
 
 import { mockProblems } from "@codeorbit/ui";
 import { PREP_QUESTIONS } from "./prep-catalog";
 
 export const PLATFORM_METRICS = {
-  /**
-   * Verified count of interactive IDE problems with server-side Judge0 testcases.
-   */
-  interactiveProblemCount: mockProblems.length, // 14
-
-  /**
-   * Verified count of curriculum-aligned company track questions.
-   */
-  curriculumQuestionCount: PREP_QUESTIONS.length, // 38
-
-  /**
-   * Verified count of localized Indian & global hiring profiles in the Resume Roaster.
-   */
+  interactiveProblemCount: mockProblems.length,
+  curriculumQuestionCount: PREP_QUESTIONS.length,
   companyProfileCount: 8,
-
-  /**
-   * Core execution languages supported in the isolated Judge0 runner.
-   */
   supportedLanguages: ["Python", "C++", "Java", "JavaScript"] as const,
-
-  /**
-   * Number of technical readiness dimensions evaluated.
-   */
-  readinessDimensionsCount: 5,
+  readinessDimensionsCount: 3,
 } as const;
 
 export const COMMERCIAL_PLANS = {
   free: {
     id: "free",
-    title: "Free",
+    title: "Free Core DSA & Roast",
     priceLabel: "₹0",
-    cadence: "Free core practice",
-    description: "Core DSA practice, browser IDE, and ATS resume scoring without credit card.",
+    cadence: "Free Forever",
+    description:
+      "All core DSA problems, 0ms Pyodide/Worker sandbox, free situational assessment, and anonymous resume roast.",
     cta: "Start Free Practice",
     features: [
-      `${PLATFORM_METRICS.interactiveProblemCount} interactive IDE challenges`,
-      `${PLATFORM_METRICS.curriculumQuestionCount} curated company prep questions`,
-      "Instant ATS resume audit & actionable scoring",
-      "Public proof profile preview",
+      `${PLATFORM_METRICS.interactiveProblemCount} interactive IDE challenges with zero paywall`,
+      "Free Resume Roast #1 + Login unlocks Roast #2 & 1 JD Match",
+      "Free scored situational engineering drill (same max readiness ceiling)",
+      "Consent-gated public /u/[handle] readiness page",
+    ],
+  },
+  roastPro: {
+    id: "roast-pro",
+    title: "Deep JD rewrite",
+    priceLabel: "₹99",
+    cadence: "one-time · 30 days",
+    description:
+      "Up to 10 deep JD-matched roasts and Hinglish feedback critiques valid for 30 days.",
+    cta: "Unlock Deep JD Rewrite",
+    features: [
+      "Up to 10 deep JD-matched roasts across target roles",
+      "English or Hinglish bullet-by-bullet critiques",
+      "Clean PII-redacted shareable roast card",
+      "One-time UPI payment — zero auto-renewal",
     ],
   },
   pro: {
-    id: "premium-monthly",
-    title: "30-Day Sprint Pass",
-    priceLabel: "₹499",
+    id: "sprint-30",
+    title: "Sprint Pass",
+    priceLabel: "₹299",
     cadence: "one-time · 30 days",
-    description: "Full company and role tracks, verified readiness graph, and Gemini AI mock interviews for 30 days.",
+    description:
+      "Original 2025–2026 progressive multi-file scenarios, cached Socratic hints, and unlimited JD roasts for 30 days.",
     cta: "Get Sprint Pass",
     recommended: true,
     features: [
-      "All Free features included",
-      "Full company tracks (Amazon, Google, TCS, Infosys, etc.)",
-      "Gemini 2.5 voice & chat mock interviews",
-      "Verified readiness score & shareable badge",
-      "Detailed weakness diagnosis & topic mastery map",
+      "FinTech, Infrastructure & Commerce scenario engineering simulations",
+      "Progressive 4-level requirements & cached Socratic hints",
+      "Deep JD resume matching & Hinglish feedback",
+      "One-time UPI payment — expires automatically after 30 days",
     ],
   },
   interviewSprint: {
-    id: "premium-lifetime",
-    title: "4-Month Season Pass",
-    priceLabel: "₹1,499",
-    cadence: "one-time · 4 months",
-    description: "Complete campus placement season coverage with unlimited AI mock interviews and priority checkpoints.",
+    id: "season-120",
+    title: "Season Pass",
+    priceLabel: "₹799",
+    cadence: "one-time · 120 days",
+    description:
+      "Complete 4-month campus placement season coverage across all scenario simulations and deep JD roasts.",
     cta: "Get Season Pass",
     features: [
-      "Everything in 30-Day Sprint Pass",
-      "Full 120-day campus placement season access",
-      "Unlimited AI mock interview sessions",
-      "Priority resume overhaul & application checkpoints",
+      "Everything in Sprint Pass for 120 days",
+      "Unlimited deep JD resume rewrites",
+      "Zero subscription lock-in or autopay mandates",
+      "Maximum Readiness score remains 100% merit-equal with free tier",
     ],
   },
 } as const;
 
 export const HONEST_MARKETING_CLAIMS = {
-  heroProblemBadge: `${PLATFORM_METRICS.interactiveProblemCount} Interactive IDE Challenges · ${PLATFORM_METRICS.curriculumQuestionCount} Company Track Questions`,
+  heroProblemBadge: `${PLATFORM_METRICS.interactiveProblemCount} Free Interactive IDE Challenges · ${PLATFORM_METRICS.curriculumQuestionCount} Curated Questions`,
   heroExecutionBadge: `Isolated Code Sandbox (${PLATFORM_METRICS.supportedLanguages.join(", ")})`,
-  heroAtsBadge: "Direct Plaintext Extraction (PDF & DOCX)",
-  heroAccessBadge: "Free Core Practice & ATS Scoring · Pro for AI Mocks",
-  
-  // Qualitative truthful statements replacing fabricated percentages
-  atsScreenContext: "A large majority of campus applicants fail initial ATS screening before reaching technical coding rounds.",
-  resumeDiscardContext: "Fresher tech resumes face rigorous algorithmic filtering before human review.",
-  
-  // Track review timestamp
-  tracksLastReviewed: "Updated for 2025–2026 Campus Hiring",
+  heroAtsBadge: "Direct Plaintext PDF Parsing (Non-Fabricated Bullets)",
+  heroAccessBadge: "Free Core DSA & Proof · Paid Scenario Drills Only",
+  atsScreenContext:
+    "Generic inflated resumes fail initial screening before an engineer ever opens your GitHub.",
+  resumeDiscardContext:
+    "Weak generic claims and unverified repos cost campus candidates interviews before technical rounds.",
+  tracksLastReviewed: "Updated for 2025–2026 Hiring",
 } as const;

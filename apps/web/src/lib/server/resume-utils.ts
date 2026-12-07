@@ -17,9 +17,14 @@ export const extractResumeText = async (file: File) => {
   const extension = getFileExtension(fileName);
 
   if (mimeType === "application/pdf" || extension === "pdf") {
-    const pdfParse = (await import("pdf-parse")).default as (buffer: Buffer) => Promise<{ text?: string }>;
-    const result = await pdfParse(buffer);
-    return normalizeExtractedText(result.text ?? "");
+    const { PDFParse } = await import("pdf-parse");
+    const parser = new PDFParse({ data: buffer });
+    try {
+      const result = await parser.getText();
+      return normalizeExtractedText(result.text ?? "");
+    } finally {
+      await parser.destroy();
+    }
   }
 
   if (

@@ -47,6 +47,23 @@ const STORAGE_KEYS = {
 
 const AppPreferencesContext = createContext<AppPreferencesContextValue | null>(null);
 
+const readStoredPreference = (key: string) => {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const persistPreference = (key: string, value: string) => {
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export function AppPreferencesProvider({ children }: { children: React.ReactNode }) {
   const { profile, user } = usePlatformAuth();
   const [locale, setLocaleState] = useState<Locale>("en");
@@ -57,8 +74,8 @@ export function AppPreferencesProvider({ children }: { children: React.ReactNode
       return;
     }
 
-    const storedLocale = window.localStorage.getItem(STORAGE_KEYS.locale);
-    const storedConsent = window.localStorage.getItem(STORAGE_KEYS.consent);
+    const storedLocale = readStoredPreference(STORAGE_KEYS.locale);
+    const storedConsent = readStoredPreference(STORAGE_KEYS.consent);
 
     if (storedLocale === "en" || storedLocale === "hi") {
       setLocaleState(storedLocale);
@@ -73,7 +90,7 @@ export function AppPreferencesProvider({ children }: { children: React.ReactNode
     if (profile?.locale) {
       setLocaleState(profile.locale);
       if (typeof window !== "undefined") {
-        window.localStorage.setItem(STORAGE_KEYS.locale, profile.locale);
+        persistPreference(STORAGE_KEYS.locale, profile.locale);
       }
     }
   }, [profile?.locale]);
@@ -87,7 +104,9 @@ export function AppPreferencesProvider({ children }: { children: React.ReactNode
   const setLocale = useCallback((nextLocale: Locale) => {
     setLocaleState(nextLocale);
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(STORAGE_KEYS.locale, nextLocale);
+      if (!persistPreference(STORAGE_KEYS.locale, nextLocale)) {
+        console.error("Failed to persist locale preference locally.");
+      }
     }
 
     if (user) {
@@ -100,7 +119,9 @@ export function AppPreferencesProvider({ children }: { children: React.ReactNode
   const acceptPrivacyConsent = useCallback(() => {
     setPrivacyConsentAccepted(true);
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(STORAGE_KEYS.consent, "true");
+      if (!persistPreference(STORAGE_KEYS.consent, "true")) {
+        console.error("Failed to persist privacy consent locally.");
+      }
     }
 
     if (user) {

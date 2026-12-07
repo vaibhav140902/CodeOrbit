@@ -1678,11 +1678,15 @@ export const updateViewerPreferencesHandler = (async (request: any) => {
 
   await db.collection("privateUserProfiles").doc(uid).set(updatePayload, { merge: true });
 
-  const profileSnapshot = await db.collection("privateUserProfiles").doc(uid).get();
+  const [profileSnapshot, userSnapshot] = await Promise.all([
+    db.collection("privateUserProfiles").doc(uid).get(),
+    db.collection("users").doc(uid).get(),
+  ]);
   const profileData = profileSnapshot.data() ?? {};
+  const userData = userSnapshot.data() ?? {};
 
   return {
-    locale: input.locale ?? "en",
+    locale: userData.locale === "hi" ? "hi" : "en",
     privacyConsentAccepted: Boolean(profileData.privacyConsentAccepted),
     privacyConsentAcceptedAtIso:
       typeof profileData.privacyConsentAcceptedAt?.toDate === "function"

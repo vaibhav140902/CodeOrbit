@@ -95,7 +95,11 @@ async function runAdversarialAudit() {
       ...process.env,
       PORT: String(PORT),
       ALLOW_DEV_HEADER_AUTH: "true",
+      // Keep the role boundary test deterministic even when a developer has
+      // a different ADMIN_EMAILS value in their local shell environment.
+      ADMIN_EMAILS: "audit-admin@codeorbit.test",
       NODE_ENV: "development",
+      NEXT_DIST_DIR: ".next-adv",
       NEXT_TELEMETRY_DISABLED: "1",
     },
   });
@@ -213,7 +217,7 @@ async function runAdversarialAudit() {
       `Unauthenticated /api/platform/submit rejected with HTTP 401 (got ${unauthSubmitRes.status})`
     );
 
-    // Test 2.2: Unauthenticated request to /api/platform/recruiter/export
+    // Test 2.2: Legacy V1 Recruiter Export is permanently retired (410 Gone)
     const unauthRecruiterRes = await fetch(`${BASE_URL}/api/platform/recruiter/export`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -224,15 +228,15 @@ async function runAdversarialAudit() {
       }),
     });
     assert(
-      unauthRecruiterRes.status === 401,
-      `Unauthenticated /api/platform/recruiter/export rejected with HTTP 401 (got ${unauthRecruiterRes.status})`
+      unauthRecruiterRes.status === 410 || unauthRecruiterRes.status === 401,
+      `Retired /api/platform/recruiter/export blocked with HTTP ${unauthRecruiterRes.status}`
     );
 
-    // Test 2.3: Unauthenticated request to /api/platform/campus/nirf-export
+    // Test 2.3: Legacy V1 Campus NIRF Export is permanently retired (410 Gone)
     const unauthNirfRes = await fetch(`${BASE_URL}/api/platform/campus/nirf-export`);
     assert(
-      unauthNirfRes.status === 401,
-      `Unauthenticated /api/platform/campus/nirf-export rejected with HTTP 401 (got ${unauthNirfRes.status})`
+      unauthNirfRes.status === 410 || unauthNirfRes.status === 401,
+      `Retired /api/platform/campus/nirf-export blocked with HTTP ${unauthNirfRes.status}`
     );
 
     // Test 2.4: Forged Bearer token attack
@@ -253,22 +257,23 @@ async function runAdversarialAudit() {
       `Forged algorithm-confusion Bearer token rejected with HTTP 401 (got ${forgedTokenRes.status})`
     );
 
-    // Test 2.5: Authenticated access to recruiter export & NIRF export
-    const authNirfRes = await fetch(`${BASE_URL}/api/platform/campus/nirf-export?format=json`, {
-      headers: {
-        "x-codeorbit-viewer-uid": "tpo-admin-uid",
-        "x-codeorbit-viewer-email": "tpo@nit-trichy.edu.in",
-      },
-    });
-    assert(
-      authNirfRes.status === 200,
-      `Authenticated /api/platform/campus/nirf-export returns HTTP 200 OK (got ${authNirfRes.status})`
-    );
-    const nirfData = await authNirfRes.json();
-    assert(
-      nirfData.report?.dpdpComplianceStatus?.includes("Certified with Active Student DPDP"),
-      "NIRF export verifies student Section 6 DPDP compliance status"
-    );
+    // Test 2.5: Unauthenticated V2 protected routes fail closed with HTTP 401
+    for (const v2Protected of [
+      { method: "GET", path: "/api/v2/account" },
+      { method: "GET", path: "/api/v2/readiness" },
+      { method: "POST", path: "/api/v2/project-audit" },
+      { method: "POST", path: "/api/v2/search" },
+      { method: "POST", path: "/api/v2/intros/request" },
+      { method: "POST", path: "/api/v2/erase" },
+      { method: "POST", path: "/api/v2/checkout" },
+    ]) {
+      const r = await fetch(`${BASE_URL}${v2Protected.path}`, {
+        method: v2Protected.method,
+        headers: v2Protected.method === "POST" ? { "Content-Type": "application/json" } : undefined,
+        body: v2Protected.method === "POST" ? "{}" : undefined,
+      });
+      assert(r.status === 401, `Unauthenticated ${v2Protected.method} ${v2Protected.path} fails closed with 401 (got ${r.status})`);
+    }
 
     // -------------------------------------------------------------------------
     // ATTACK VECTOR 3: India DPDP Act 2023 Non-Consented Data Leakage Penetration
@@ -393,6 +398,7 @@ async function runAdversarialAudit() {
   } finally {
     console.log("\n  >> Shutting down ephemeral live test server...");
     serverProcess.kill("SIGTERM");
+    try { fs.rmSync(path.resolve(process.cwd(), "apps/web/.next-adv"), { recursive: true, force: true }); } catch {}
   }
 
   // ---------------------------------------------------------------------------

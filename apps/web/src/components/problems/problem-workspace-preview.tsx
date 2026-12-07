@@ -77,12 +77,17 @@ const readLocalProblemDraft = (problemId: string, language: string): LocalProble
   }
 };
 
-const writeLocalProblemDraft = (problemId: string, language: string, draft: LocalProblemDraft) => {
+const writeLocalProblemDraft = (problemId: string, language: string, draft: LocalProblemDraft): boolean => {
   if (typeof window === "undefined") {
-    return;
+    return false;
   }
 
-  window.localStorage.setItem(getProblemDraftStorageKey(problemId, language), JSON.stringify(draft));
+  try {
+    window.localStorage.setItem(getProblemDraftStorageKey(problemId, language), JSON.stringify(draft));
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const ProblemCodeEditor = dynamic(
@@ -152,7 +157,7 @@ export function ProblemWorkspacePreview({
   const [confirmForfeitPrompt, setConfirmForfeitPrompt] = useState(false);
 
   // Autosave and UI states
-  const [autosaveState, setAutosaveState] = useState<"saving" | "saved">("saved");
+  const [autosaveState, setAutosaveState] = useState<"saving" | "saved" | "unavailable">("saved");
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [editorReady, setEditorReady] = useState(false);
   const [editorFallback, setEditorFallback] = useState(false);
@@ -188,18 +193,7 @@ export function ProblemWorkspacePreview({
       }
     })();
 
-    void (async () => {
-      try {
-        const summary = await platformApi.getBillingSummary();
-        if (!cancelled) {
-          setBillingSummary(summary);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setBillingSummary(defaultBillingSummary);
-        }
-      }
-    })();
+    setBillingSummary(defaultBillingSummary);
 
     return () => {
       cancelled = true;
@@ -307,13 +301,13 @@ export function ProblemWorkspacePreview({
     }
 
     const timeout = window.setTimeout(() => {
-      writeLocalProblemDraft(problem.id, selectedLanguage, {
+      const wasSaved = writeLocalProblemDraft(problem.id, selectedLanguage, {
         code,
         customInput,
         expectedOutput,
         updatedAtIso: new Date().toISOString(),
       });
-      setAutosaveState("saved");
+      setAutosaveState(wasSaved ? "saved" : "unavailable");
     }, 450);
 
     return () => {
@@ -407,7 +401,7 @@ export function ProblemWorkspacePreview({
       return false;
     }
     return true;
-  }, [code, detectedLanguage, selectedLanguage]);
+  }, [detectedLanguage, selectedLanguage]);
 
   const updateCode = (value: string) => {
     hasEditedSinceLoadRef.current = true;
@@ -498,7 +492,7 @@ export function ProblemWorkspacePreview({
           effectiveLanguage,
           code,
           customInput,
-          expectedOutput || undefined,
+          expectedOutput,
           problem.id,
           (statusMsg) => {
             setRawConsoleOutput(statusMsg);
@@ -521,7 +515,7 @@ export function ProblemWorkspacePreview({
             stdout: clientRes.stdout,
             stderr: clientRes.stderr,
             compileOutput: null,
-            expectedOutput: expectedOutput || null,
+            expectedOutput,
             timeSeconds: clientRes.timeSeconds,
             memoryKb: clientRes.memoryKb,
             passed: clientRes.passed,
@@ -558,7 +552,7 @@ export function ProblemWorkspacePreview({
         language: effectiveLanguage,
         submission: code,
         stdin: customInput,
-        expectedOutput: expectedOutput || undefined,
+        expectedOutput,
       });
 
       setConsoleStatus(response.status);
@@ -639,7 +633,7 @@ export function ProblemWorkspacePreview({
         language: effectiveLanguage,
         submission: code,
         stdin: customInput,
-        expectedOutput: expectedOutput || undefined,
+        expectedOutput,
       });
 
       setConsoleStatus(response.status);
@@ -714,7 +708,7 @@ export function ProblemWorkspacePreview({
           problemTags: problem.tags,
           problemConstraints: problem.constraints,
           stdin: customInput || undefined,
-          expectedOutput: expectedOutput || undefined,
+          expectedOutput,
           actualOutput: response.stdout ?? response.stderr ?? response.compileOutput ?? undefined,
           stderr: response.stderr ?? undefined,
           compileOutput: response.compileOutput ?? undefined,
@@ -770,7 +764,7 @@ export function ProblemWorkspacePreview({
         problemTags: problem.tags,
         problemConstraints: problem.constraints,
         stdin: customInput || undefined,
-        expectedOutput: expectedOutput || undefined,
+        expectedOutput,
       });
 
       setAssistTitle(response.title);
@@ -793,18 +787,18 @@ export function ProblemWorkspacePreview({
         <div className="surface-card mb-4 p-4 sm:mb-5 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <Link href="/problems" className="text-sm font-medium text-[color:var(--accent)] hover:underline">
-                ← Back to Problem Catalog
+              <Link href="/practice" className="text-sm font-medium text-[#12634a] hover:underline">
+                ← Back to Practice
               </Link>
               <div className="mt-2 flex flex-wrap items-center gap-3">
-                <h1 className="text-xl font-bold sm:text-2xl md:text-3xl text-slate-100">{problem.problemName}</h1>
+                <h1 className="text-xl font-bold sm:text-2xl md:text-3xl text-[#142a24]">{problem.problemName}</h1>
                 <span
                   className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                     problem.difficulty === "Easy"
-                      ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-400"
+                      ? "border-[#12634a]/30 bg-[#eef4ee] text-[#12634a]"
                       : problem.difficulty === "Medium"
-                        ? "border-amber-400/30 bg-amber-500/10 text-amber-400"
-                        : "border-rose-400/30 bg-rose-500/10 text-rose-400"
+                        ? "border-amber-600/30 bg-amber-50 text-amber-800"
+                        : "border-rose-600/30 bg-rose-50 text-rose-800"
                   }`}
                 >
                   {problem.difficulty}
@@ -813,17 +807,17 @@ export function ProblemWorkspacePreview({
 
               {/* Company Context Tags */}
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-400">Targeted in:</span>
+                <span className="text-xs font-semibold text-[#59675f]">Tagged patterns:</span>
                 {targetCompanies.map((company) => (
                   <span
                     key={company}
-                    className="rounded-md border border-cyan-400/20 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-medium text-cyan-300"
+                    className="rounded-md border border-[#dce3dc] bg-[#f4f7f4] px-2.5 py-0.5 text-xs font-medium text-[#142a24]"
                   >
                     {company}
                   </span>
                 ))}
-                <span className="rounded-md border border-violet-400/20 bg-violet-500/10 px-2.5 py-0.5 text-xs font-medium text-violet-300">
-                  Campus OA Benchmark: 15–20 mins
+                <span className="rounded-md border border-[#dce3dc] bg-[#eef4ee] px-2.5 py-0.5 text-xs font-medium text-[#12634a]">
+                  Target cadence: 15–20 mins
                 </span>
               </div>
             </div>
@@ -836,47 +830,51 @@ export function ProblemWorkspacePreview({
               >
                 {focusMode ? "Exit Focus Mode" : "Focus Mode"}
               </Button>
-              <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Proctor Active</span>
+              <div className="flex items-center gap-1.5 rounded-lg border border-[#12634a]/25 bg-[#eef4ee] px-2.5 py-1 text-xs font-medium text-[#12634a]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#12634a] animate-pulse" />
+                <span>Timed Session</span>
                 {proctorTelemetry.tabSwitches > 0 && (
-                  <span className="text-amber-300 ml-0.5">({proctorTelemetry.tabSwitches} blurs)</span>
+                  <span className="text-amber-700 ml-0.5">({proctorTelemetry.tabSwitches} blurs)</span>
                 )}
               </div>
-              <div className="rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-1.5 text-xs text-slate-300">
-                {autosaveState === "saving" ? "Saving draft..." : "Draft autosaved"}
+              <div className="rounded-lg border border-[#dce3dc] bg-[#fafbf8] px-3 py-1.5 text-xs text-[#59675f]">
+                {autosaveState === "saving"
+                  ? "Saving draft..."
+                  : autosaveState === "unavailable"
+                    ? "Draft autosave unavailable"
+                    : "Draft autosaved"}
               </div>
             </div>
           </div>
         </div>
 
         {premiumLocked && (
-          <div className="surface-card mb-4 border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-300">
-            This {problem.difficulty.toLowerCase()} problem is part of Pro Sprint access. Free tier covers easy placement questions.
+          <div className="surface-card mb-4 border border-amber-500/30 bg-amber-50 p-4 text-sm text-amber-900">
+            This {problem.difficulty.toLowerCase()} problem is part of Pro Sprint access.
             <Link href="/pricing" className="ml-2 font-semibold underline">
-              Unlock Pro Access
+              View Passes
             </Link>
           </div>
         )}
 
         {notice && (
-          <div className="surface-card mb-4 border border-sky-500/30 bg-sky-500/10 p-3 text-sm text-sky-200">
+          <div className="surface-card mb-4 border border-[#12634a]/30 bg-[#eef4ee] p-3 text-sm text-[#142a24]">
             {notice}
           </div>
         )}
 
         {/* Mobile / Compact 3-Tab Segment Control (Hidden on XL screens) */}
-        <div className="mb-4 flex items-center rounded-xl border border-slate-700/80 bg-slate-900/90 p-1 xl:hidden shadow-sm backdrop-blur-md sticky top-16 z-20">
+        <div className="mb-4 flex items-center gap-1 rounded-xl border border-[#dce3dc] bg-white p-1 xl:hidden shadow-xs sticky top-16 z-20">
           <button
             type="button"
             onClick={() => setMobileTab("problem")}
-            className={`flex-1 rounded-lg py-2.5 text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 rounded-lg py-2.5 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
               mobileTab === "problem"
-                ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-xs"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-[#eaf3ed] text-[#12634a] border border-[#12634a]/40 shadow-xs"
+                : "text-[#53635a] hover:text-[#142a24]"
             }`}
           >
-            <span>📖 Problem & Hints</span>
+            <span>Problem &amp; Hints</span>
           </button>
           <button
             type="button"
@@ -884,14 +882,16 @@ export function ProblemWorkspacePreview({
               setMobileTab("code");
               setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
             }}
-            className={`flex-1 rounded-lg py-2.5 text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 rounded-lg py-2.5 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
               mobileTab === "code"
-                ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-xs"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-[#eaf3ed] text-[#12634a] border border-[#12634a]/40 shadow-xs"
+                : "text-[#53635a] hover:text-[#142a24]"
             }`}
           >
-            <span>💻 Code Editor</span>
-            <span className="text-[10px] font-mono text-cyan-400/80">({code.split("\n").length}L)</span>
+            <span>Code Editor</span>
+            <span className={`text-[10px] font-mono ${mobileTab === "code" ? "text-[#12634a]" : "text-[#59675f]"}`}>
+              ({code.split("\n").length}L)
+            </span>
           </button>
           <button
             type="button"
@@ -899,17 +899,17 @@ export function ProblemWorkspacePreview({
               setMobileTab("console");
               setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
             }}
-            className={`flex-1 rounded-lg py-2.5 text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 rounded-lg py-2.5 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
               mobileTab === "console"
-                ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-xs"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-[#eaf3ed] text-[#12634a] border border-[#12634a]/40 shadow-xs"
+                : "text-[#53635a] hover:text-[#142a24]"
             }`}
           >
-            <span>⚡ Console</span>
+            <span>Console</span>
             {executionResult && (
               <span
                 className={`h-2 w-2 rounded-full ${
-                  executionResult.passed ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)]"
+                  executionResult.passed ? "bg-emerald-500" : "bg-rose-500"
                 }`}
               />
             )}
@@ -926,29 +926,29 @@ export function ProblemWorkspacePreview({
           >
             {/* Problem Statement */}
             <section className="surface-card p-4 sm:p-5">
-              <h2 className="mb-3 text-base font-semibold text-slate-200">Problem Description</h2>
-              <p className="whitespace-pre-line text-sm leading-6 text-slate-300">{problem.description}</p>
+              <h2 className="mb-3 text-base font-semibold text-[#142a24]">Problem Description</h2>
+              <p className="whitespace-pre-line text-sm leading-6 text-[#53635a]">{problem.description}</p>
             </section>
 
             {/* Examples */}
             <section className="surface-card p-4 sm:p-5">
-              <h3 className="mb-3 text-sm font-semibold text-cyan-400 uppercase tracking-wider">Examples</h3>
+              <h3 className="mb-3 text-xs font-semibold text-[#12634a] uppercase tracking-wider">Examples</h3>
               <div className="space-y-3">
                 {problem.examples.map((entry, index) => (
                   <div
                     key={`${problem.id}-example-${index}`}
-                    className="rounded-xl border border-slate-700 bg-slate-900/80 p-3 text-xs leading-5 text-slate-300"
+                    className="rounded-xl border border-[#dce3dc] bg-[#fafbf8] p-3 text-xs leading-5 text-[#142a24]"
                   >
-                    <p className="font-bold text-slate-100">Example {index + 1}</p>
-                    <p className="mt-1 font-semibold uppercase tracking-wider text-slate-400">Input</p>
-                    <pre className="overflow-auto whitespace-pre-wrap rounded bg-black/40 p-1.5 font-mono text-cyan-200">
+                    <p className="font-bold text-[#142a24]">Example {index + 1}</p>
+                    <p className="mt-1.5 font-semibold uppercase tracking-wider text-[11px] text-[#59675f]">Input</p>
+                    <pre className="mt-1 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#f4f7f4] p-2 font-mono text-[#142a24]">
                       {entry.input}
                     </pre>
-                    <p className="mt-2 font-semibold uppercase tracking-wider text-slate-400">Output</p>
-                    <pre className="overflow-auto whitespace-pre-wrap rounded bg-black/40 p-1.5 font-mono text-emerald-200">
+                    <p className="mt-2 font-semibold uppercase tracking-wider text-[11px] text-[#59675f]">Output</p>
+                    <pre className="mt-1 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#f4f7f4] p-2 font-mono text-[#12634a]">
                       {entry.output}
                     </pre>
-                    {entry.explanation && <p className="mt-2 text-slate-400">{entry.explanation}</p>}
+                    {entry.explanation && <p className="mt-2 text-[#53635a]">{entry.explanation}</p>}
                   </div>
                 ))}
               </div>
@@ -956,8 +956,8 @@ export function ProblemWorkspacePreview({
 
             {/* Constraints */}
             <section className="surface-card p-4 sm:p-5">
-              <h3 className="mb-2 text-sm font-semibold text-cyan-400 uppercase tracking-wider">Constraints</h3>
-              <ul className="list-disc space-y-1 pl-5 text-xs leading-6 text-slate-300">
+              <h3 className="mb-2 text-xs font-semibold text-[#12634a] uppercase tracking-wider">Constraints</h3>
+              <ul className="list-disc space-y-1 pl-5 text-xs leading-6 text-[#53635a]">
                 {problem.constraints.map((entry) => (
                   <li key={`${problem.id}-${entry}`}>{entry}</li>
                 ))}
@@ -965,13 +965,13 @@ export function ProblemWorkspacePreview({
             </section>
 
             {/* Socratic Progressive AI Hint Drawer */}
-            <section className="surface-card p-4 sm:p-5 border border-indigo-500/20">
-              <div className="mb-3 flex items-center justify-between">
+            <section className="surface-card p-4 sm:p-5">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-semibold text-indigo-400">Socratic AI Interviewer</h3>
-                  <p className="text-xs text-slate-400">Progressive hints prevent spoilers while training algorithmic intuition.</p>
+                  <h3 className="font-semibold text-[#142a24]">Socratic AI Hint Drawer</h3>
+                  <p className="text-xs text-[#59675f]">Progressive hints prevent spoilers while building pattern intuition.</p>
                 </div>
-                <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300 uppercase">
+                <span className="rounded-full border border-[#dce3dc] bg-[#eef4ee] px-2.5 py-0.5 text-[11px] font-semibold text-[#12634a] uppercase">
                   {assistMode.replace("_", " ")}
                 </span>
               </div>
@@ -984,12 +984,12 @@ export function ProblemWorkspacePreview({
                   disabled={assistLoading}
                   className={`rounded-lg border p-2 text-left text-xs transition-all ${
                     activeHintLevel === 1
-                      ? "border-cyan-400 bg-cyan-500/20 text-cyan-200 font-semibold shadow-sm"
-                      : "border-slate-700 bg-slate-900/60 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                      ? "border-[#12634a] bg-[#eef4ee] text-[#142a24] font-semibold"
+                      : "border-[#dce3dc] bg-[#fafbf8] text-[#53635a] hover:border-[#12634a]/50 hover:text-[#142a24]"
                   }`}
                 >
                   <div className="font-bold">Level 1</div>
-                  <div className="text-[10px] text-slate-400">Mental Model</div>
+                  <div className="text-[10px] text-[#59675f]">Mental Model</div>
                 </button>
 
                 <button
@@ -998,12 +998,12 @@ export function ProblemWorkspacePreview({
                   disabled={assistLoading}
                   className={`rounded-lg border p-2 text-left text-xs transition-all ${
                     activeHintLevel === 2
-                      ? "border-cyan-400 bg-cyan-500/20 text-cyan-200 font-semibold shadow-sm"
-                      : "border-slate-700 bg-slate-900/60 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                      ? "border-[#12634a] bg-[#eef4ee] text-[#142a24] font-semibold"
+                      : "border-[#dce3dc] bg-[#fafbf8] text-[#53635a] hover:border-[#12634a]/50 hover:text-[#142a24]"
                   }`}
                 >
                   <div className="font-bold">Level 2</div>
-                  <div className="text-[10px] text-slate-400">Data Structure</div>
+                  <div className="text-[10px] text-[#59675f]">Data Structure</div>
                 </button>
 
                 <button
@@ -1012,12 +1012,12 @@ export function ProblemWorkspacePreview({
                   disabled={assistLoading}
                   className={`rounded-lg border p-2 text-left text-xs transition-all ${
                     activeHintLevel === 3
-                      ? "border-cyan-400 bg-cyan-500/20 text-cyan-200 font-semibold shadow-sm"
-                      : "border-slate-700 bg-slate-900/60 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                      ? "border-[#12634a] bg-[#eef4ee] text-[#142a24] font-semibold"
+                      : "border-[#dce3dc] bg-[#fafbf8] text-[#53635a] hover:border-[#12634a]/50 hover:text-[#142a24]"
                   }`}
                 >
                   <div className="font-bold">Level 3</div>
-                  <div className="text-[10px] text-slate-400">Pseudocode</div>
+                  <div className="text-[10px] text-[#59675f]">Pseudocode</div>
                 </button>
               </div>
 
@@ -1035,7 +1035,7 @@ export function ProblemWorkspacePreview({
                 {isSolutionUnlocked ? (
                   <Button
                     variant="secondary"
-                    className="text-xs border-amber-500/40 text-amber-300"
+                    className="text-xs"
                     onClick={() => void handleProgressiveAssist("solver")}
                     disabled={assistLoading}
                   >
@@ -1043,7 +1043,7 @@ export function ProblemWorkspacePreview({
                   </Button>
                 ) : confirmForfeitPrompt ? (
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-rose-300">Forfeit score?</span>
+                    <span className="text-xs text-rose-700">Forfeit score?</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1058,7 +1058,7 @@ export function ProblemWorkspacePreview({
                     <button
                       type="button"
                       onClick={() => setConfirmForfeitPrompt(false)}
-                      className="text-xs text-slate-400 hover:underline"
+                      className="text-xs text-[#59675f] hover:underline"
                     >
                       Cancel
                     </button>
@@ -1067,7 +1067,7 @@ export function ProblemWorkspacePreview({
                   <button
                     type="button"
                     onClick={() => setConfirmForfeitPrompt(true)}
-                    className="text-xs text-slate-400 hover:text-amber-300 underline"
+                    className="text-xs text-[#59675f] hover:text-[#142a24] underline"
                   >
                     Solution locked ({failedAttemptsCount}/3 attempts). Forfeit to view?
                   </button>
@@ -1075,12 +1075,12 @@ export function ProblemWorkspacePreview({
               </div>
 
               {/* Hint Content Output */}
-              <div className="mt-4 rounded-xl border border-slate-700 bg-slate-950/80 p-3.5">
+              <div className="mt-4 rounded-xl border border-[#dce3dc] bg-[#fafbf8] p-3.5">
                 <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-cyan-400">{assistTitle}</p>
-                  {assistLoading && <span className="text-xs text-slate-400 animate-pulse">Consulting AI coach...</span>}
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#12634a]">{assistTitle}</p>
+                  {assistLoading && <span className="text-xs text-[#59675f] animate-pulse">Consulting AI coach...</span>}
                 </div>
-                <div className="mt-2.5 whitespace-pre-line text-sm leading-6 text-slate-200">
+                <div className="mt-2.5 whitespace-pre-line text-sm leading-6 text-[#142a24]">
                   {assistOutput}
                 </div>
               </div>
@@ -1090,9 +1090,9 @@ export function ProblemWorkspacePreview({
                 <button
                   type="button"
                   onClick={() => setMobileTab("code")}
-                  className="w-full rounded-xl border border-cyan-500/40 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 py-3 text-xs font-bold text-cyan-200 hover:from-cyan-500/30 hover:to-blue-500/30 transition flex items-center justify-center gap-2 shadow-sm"
+                  className="v2-button w-full"
                 >
-                  <span>Open Code Editor & Solve ({selectedLanguageLabel}) →</span>
+                  <span>Open Code Editor &amp; Solve ({selectedLanguageLabel}) →</span>
                 </button>
               </div>
             </section>
@@ -1157,21 +1157,20 @@ export function ProblemWorkspacePreview({
 
               {/* Language Mismatch Safeguard Banner (Desktop & Mobile) */}
               {hasLanguageMismatch && detectedLanguage && (
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-900">
                   <div className="flex items-center gap-2">
-                    <span className="text-base">⚠️</span>
                     <span>
                       Your code appears to be{" "}
-                      <strong className="text-amber-300">
+                      <strong className="text-amber-950">
                         {languageOptions.find((o) => o.value === detectedLanguage)?.label ?? detectedLanguage}
                       </strong>
                       , but the editor is configured for{" "}
-                      <strong className="text-amber-300">{selectedLanguageLabel}</strong>.
+                      <strong className="text-amber-950">{selectedLanguageLabel}</strong>.
                     </span>
                   </div>
                   <Button
                     variant="secondary"
-                    className="text-xs font-semibold text-amber-100 hover:bg-amber-500/25 border-amber-500/40"
+                    className="text-xs font-semibold"
                     onClick={() => {
                       hasManuallySelectedLanguageRef.current = true;
                       setSelectedLanguage(detectedLanguage);
@@ -1187,12 +1186,12 @@ export function ProblemWorkspacePreview({
               )}
 
               {/* Monaco Editor Surface */}
-              <div className="overflow-hidden rounded-xl border border-slate-700 bg-[#0b1020]">
-                <div className="flex items-center justify-between border-b border-slate-700 bg-slate-900/90 px-4 py-2 text-xs text-slate-400">
+              <div className="overflow-hidden rounded-xl border border-[#dce3dc] bg-[#0d1412]">
+                <div className="flex items-center justify-between border-b border-[#1f312b] bg-[#142a24] px-4 py-2 text-xs text-[#dce3dc]">
                   <span className="font-mono">{selectedLanguageLabel} Production Sandbox</span>
                   <div className="flex items-center gap-4">
-                    <span className="text-slate-500 hidden sm:inline">Shortcuts: ⌘+Enter (Run) • ⌘+&apos; (Submit)</span>
-                    <span className="font-mono text-slate-400">{code.split("\n").length} lines</span>
+                    <span className="text-[#c8d4ca] hidden sm:inline">Shortcuts: Cmd+Enter (Run) · Cmd+&apos; (Submit)</span>
+                    <span className="font-mono text-[#dce3dc]">{code.split("\n").length} lines</span>
                   </div>
                 </div>
                 <div className="h-[480px] sm:h-[540px] xl:h-[calc(100vh-320px)] min-h-[460px]">
@@ -1200,7 +1199,7 @@ export function ProblemWorkspacePreview({
                     <textarea
                       value={code}
                       onChange={(event) => updateCode(event.target.value)}
-                      className="h-full w-full resize-none bg-[#0b1020] p-4 font-mono text-sm text-slate-100 outline-none"
+                      className="h-full w-full resize-none bg-[#0d1412] p-4 font-mono text-sm text-[#f3f6f4] outline-none"
                       spellCheck={false}
                     />
                   ) : (
@@ -1221,20 +1220,20 @@ export function ProblemWorkspacePreview({
               </div>
 
               {/* Mobile Quick-Jump between Editor and Console */}
-              <div className="flex items-center justify-between xl:hidden pt-3 border-t border-slate-800 mt-3">
+              <div className="flex items-center justify-between xl:hidden pt-3 border-t border-[#dce3dc] mt-3">
                 <button
                   type="button"
                   onClick={() => setMobileTab("problem")}
-                  className="text-xs font-semibold text-slate-400 hover:text-slate-200 underline"
+                  className="text-xs font-semibold text-[#53635a] hover:text-[#142a24] underline"
                 >
                   ← Problem Description
                 </button>
                 <button
                   type="button"
                   onClick={() => setMobileTab("console")}
-                  className="text-xs font-bold text-cyan-400 hover:text-cyan-300"
+                  className="text-xs font-bold text-[#12634a] hover:underline"
                 >
-                  View Testcases & Output →
+                  View Testcases &amp; Output →
                 </button>
               </div>
             </div>
@@ -1243,16 +1242,16 @@ export function ProblemWorkspacePreview({
             <div className={`grid grid-cols-1 gap-4 lg:grid-cols-2 ${mobileTab === "code" ? "hidden xl:grid" : "grid"}`}>
               {/* Testcase Console */}
               <div className="surface-card p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-200">Test Cases</h3>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-[#142a24]">Test Cases</h3>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => handleSelectCaseTab("case-1")}
                       className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
                         activeTestCaseTab === "case-1"
-                          ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
-                          : "text-slate-400 hover:text-slate-200"
+                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
+                          : "text-[#59675f] hover:text-[#142a24]"
                       }`}
                     >
                       Case 1
@@ -1262,8 +1261,8 @@ export function ProblemWorkspacePreview({
                       onClick={() => handleSelectCaseTab("case-2")}
                       className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
                         activeTestCaseTab === "case-2"
-                          ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
-                          : "text-slate-400 hover:text-slate-200"
+                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
+                          : "text-[#59675f] hover:text-[#142a24]"
                       }`}
                     >
                       Case 2
@@ -1273,8 +1272,8 @@ export function ProblemWorkspacePreview({
                       onClick={() => handleSelectCaseTab("case-3")}
                       className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
                         activeTestCaseTab === "case-3"
-                          ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
-                          : "text-slate-400 hover:text-slate-200"
+                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
+                          : "text-[#59675f] hover:text-[#142a24]"
                       }`}
                     >
                       Case 3
@@ -1284,8 +1283,8 @@ export function ProblemWorkspacePreview({
                       onClick={() => handleSelectCaseTab("custom")}
                       className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
                         activeTestCaseTab === "custom"
-                          ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
-                          : "text-slate-400 hover:text-slate-200"
+                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
+                          : "text-[#59675f] hover:text-[#142a24]"
                       }`}
                     >
                       Custom
@@ -1293,46 +1292,46 @@ export function ProblemWorkspacePreview({
                   </div>
                 </div>
 
-                <label className="mb-1 block text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+                <label className="mb-1 block text-[11px] uppercase tracking-wider font-semibold text-[#59675f]">
                   Standard Input (stdin)
                 </label>
                 <textarea
                   rows={4}
                   value={customInput}
                   onChange={(event) => updateCustomInput(event.target.value)}
-                  className="field-textarea mb-3 font-mono text-xs bg-slate-950/80 border-slate-700 text-slate-200"
+                  className="field-textarea mb-3 font-mono text-xs"
                 />
 
-                <label className="mb-1 block text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+                <label className="mb-1 block text-[11px] uppercase tracking-wider font-semibold text-[#59675f]">
                   Expected Output
                 </label>
                 <textarea
                   rows={3}
                   value={expectedOutput}
                   onChange={(event) => updateExpectedOutput(event.target.value)}
-                  className="field-textarea font-mono text-xs bg-slate-950/80 border-slate-700 text-slate-200"
+                  className="field-textarea font-mono text-xs"
                 />
               </div>
 
               {/* Execution Output & Diff View */}
               <div className="surface-card p-4">
                 <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-200">Execution Output</h3>
+                  <h3 className="text-sm font-bold text-[#142a24]">Execution Output</h3>
                   <div className="flex items-center gap-2">
                     {executionResult && (
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
                           executionResult.status === "Accepted"
-                            ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                            ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
                             : executionResult.status === "Wrong Answer"
-                              ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
-                              : "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                              ? "bg-rose-50 text-rose-700 border border-rose-300"
+                              : "bg-amber-50 text-amber-800 border border-amber-300"
                         }`}
                       >
                         {executionResult.status}
                       </span>
                     )}
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300 font-mono">
+                    <span className="rounded border border-[#dce3dc] bg-[#f4f7f4] px-2 py-0.5 text-xs text-[#142a24] font-mono">
                       {consoleStatus}
                     </span>
                   </div>
@@ -1341,33 +1340,35 @@ export function ProblemWorkspacePreview({
                 {executionResult ? (
                   <div className="space-y-3">
                     {/* Metrics Bar */}
-                    <div className="flex items-center justify-between text-xs text-slate-400 font-mono border-b border-slate-700/60 pb-2">
+                    <div className="flex items-center justify-between text-xs text-[#59675f] font-mono border-b border-[#dce3dc] pb-2">
                       <span>Runtime: {executionResult.timeSeconds ? `${Math.round(parseFloat(executionResult.timeSeconds) * 1000)}ms` : "--"}</span>
                       <span>Memory: {executionResult.memoryKb ? `${executionResult.memoryKb} KB` : "--"}</span>
                       <span>Judge: {executionResult.judgeStatus}</span>
                     </div>
 
-                    {/* Diff Output (Side-by-side or stacked) */}
+                    {/* Diff Output */}
                     <div>
-                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Your Output</p>
-                      <pre className="max-h-24 overflow-auto whitespace-pre-wrap rounded bg-black/60 p-2 font-mono text-xs text-cyan-200 border border-slate-800">
-                        {executionResult.stdout || "(no stdout recorded)"}
+                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#59675f]">Your Output</p>
+                      <pre className="max-h-24 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#fafbf8] p-2 font-mono text-xs text-[#142a24]">
+                        {executionResult.stdout === null
+                          ? "(no stdout recorded)"
+                          : executionResult.stdout || "(empty output)"}
                       </pre>
                     </div>
 
-                    {executionResult.expectedOutput && (
+                    {executionResult.expectedOutput !== null && (
                       <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Expected Output</p>
-                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded bg-black/60 p-2 font-mono text-xs text-emerald-300 border border-slate-800">
-                          {executionResult.expectedOutput}
+                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#59675f]">Expected Output</p>
+                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#eef4ee] p-2 font-mono text-xs text-[#12634a]">
+                          {executionResult.expectedOutput || "(empty output)"}
                         </pre>
                       </div>
                     )}
 
                     {executionResult.stderr && (
                       <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-rose-400">Runtime Stderr</p>
-                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded bg-rose-950/40 p-2 font-mono text-xs text-rose-300 border border-rose-900/40">
+                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-rose-700">Runtime Stderr</p>
+                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded border border-rose-200 bg-rose-50 p-2 font-mono text-xs text-rose-800">
                           {executionResult.stderr}
                         </pre>
                       </div>
@@ -1375,37 +1376,37 @@ export function ProblemWorkspacePreview({
 
                     {executionResult.compileOutput && (
                       <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-amber-400">Compiler Diagnostic</p>
-                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded bg-amber-950/40 p-2 font-mono text-xs text-amber-300 border border-amber-900/40">
+                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-amber-800">Compiler Diagnostic</p>
+                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded border border-amber-200 bg-amber-50 p-2 font-mono text-xs text-amber-900">
                           {executionResult.compileOutput}
                         </pre>
                       </div>
                     )}
 
                     {executionResult.status === "Accepted" && (
-                      <div className="mt-3 rounded-xl border border-indigo-500/40 bg-gradient-to-r from-indigo-950/60 via-purple-950/50 to-slate-900/90 p-3.5 shadow-md">
+                      <div className="mt-3 rounded-xl border border-[#12634a]/30 bg-[#eef4ee] p-3.5">
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                           <div>
                             <div className="flex items-center gap-1.5">
-                              <span className="inline-flex items-center justify-center rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                                ✓ PASSED
+                              <span className="inline-flex items-center justify-center rounded bg-[#12634a] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                VERIFIED
                               </span>
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
-                                Hiring Gauntlet Ready
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#12634a]">
+                                100-Pt Readiness Progress
                               </span>
                             </div>
-                            <h4 className="mt-1 text-xs font-bold text-white">
-                              Take the 4-Round Role Gauntlet (1,000-Pt Practical Fit Index)
+                            <h4 className="mt-1 text-xs font-bold text-[#142a24]">
+                              Keep building your verified coding &amp; project proof
                             </h4>
-                            <p className="mt-0.5 text-[11px] text-slate-300 leading-relaxed">
-                              Proctored OA + Gemini AI voice code defense to earn your accredited hiring proof badge.
+                            <p className="mt-0.5 text-[11px] text-[#53635a] leading-relaxed">
+                              Pair solved DSA breadth with a scored situational drill and an audited GitHub repository.
                             </p>
                           </div>
                           <Link
-                            href="/gauntlet"
-                            className="btn-primary text-xs font-semibold py-2 px-3 text-center whitespace-nowrap shadow-sm self-start sm:self-center"
+                            href="/readiness"
+                            className="btn-primary text-xs font-semibold py-2 px-3 text-center whitespace-nowrap self-start sm:self-center"
                           >
-                            Enter Gauntlet →
+                            View Readiness →
                           </Link>
                         </div>
                       </div>
@@ -1413,8 +1414,8 @@ export function ProblemWorkspacePreview({
                   </div>
                 ) : (
                   <div>
-                    <div className="mb-2 text-xs text-slate-400 font-mono">Runner: {runtimeLabel}</div>
-                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded bg-black/50 p-3 font-mono text-xs text-slate-300 border border-slate-800">
+                    <div className="mb-2 text-xs text-[#59675f] font-mono">Runner: {runtimeLabel}</div>
+                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#fafbf8] p-3 font-mono text-xs text-[#53635a]">
                       {rawConsoleOutput}
                     </pre>
                   </div>
@@ -1426,7 +1427,7 @@ export function ProblemWorkspacePreview({
                 <button
                   type="button"
                   onClick={() => setMobileTab("code")}
-                  className="w-full rounded-xl border border-cyan-500/30 bg-cyan-500/10 py-2.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/20 transition flex items-center justify-center gap-1.5"
+                  className="w-full rounded-xl border border-[#dce3dc] bg-white py-2.5 text-xs font-bold text-[#142a24] hover:bg-[#eef4ee] transition flex items-center justify-center gap-1.5"
                 >
                   <span>← Back to Code Editor</span>
                 </button>

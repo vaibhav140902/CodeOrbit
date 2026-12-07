@@ -53,7 +53,7 @@ async function runMilestone3Tests() {
         entity: {
           id: "pay_test_001",
           order_id: "order_test_001",
-          amount: 49900,
+          amount: 29900,
           currency: "INR",
           status: "captured",
           notes: {
@@ -179,7 +179,7 @@ async function runMilestone3Tests() {
     orderId: "order_test_convergence_02",
     paymentId: "pay_test_convergence_02",
     planId: "premium-lifetime",
-    amountPaise: 199900,
+    amountPaise: 79900,
     currency: "INR",
     viewer: testUser,
   });

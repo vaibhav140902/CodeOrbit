@@ -1,4 +1,5 @@
 import { areOutputsEquivalent } from "./code-harness";
+import { resolveJudge0Outcome } from "./judge0-result";
 
 const trimTrailingSlash = (value: string) => value.trim().replace(/\/+$/, "");
 
@@ -142,6 +143,9 @@ const buildMessage = (input: {
   if (input.statusId === 3 && input.passed === true) {
     return "All provided checks passed in the isolated Judge0 runner.";
   }
+  if (input.statusId === 3 && input.passed === false) {
+    return "Execution finished, but stdout did not match the expected output.";
+  }
   if (input.statusId === 3) {
     return "Code executed successfully in the isolated Judge0 runner.";
   }
@@ -162,8 +166,10 @@ const buildMessage = (input: {
 
 export const executeWithJudge0 = async (input: Judge0ExecutionInput): Promise<Judge0ExecutionResult> => {
   let languageId = JUDGE0_LANGUAGE_IDS[input.language] ?? JUDGE0_FALLBACK_LANGUAGE_IDS[input.language];
-  const expectedOutput =
-    typeof input.expectedOutput === "string" && input.expectedOutput.trim() ? input.expectedOutput : undefined;
+  // An empty string is a valid expected result (for example, 3Sum has no
+  // triples for some hidden cases). Preserve it so a correct no-output
+  // solution is evaluated instead of being treated as an unchecked run.
+  const expectedOutput = typeof input.expectedOutput === "string" ? input.expectedOutput : undefined;
 
   if (!languageId) {
     throw new Error(`Language "${input.language}" is not supported by the Judge0 runner.`);
@@ -233,11 +239,20 @@ export const executeWithJudge0 = async (input: Judge0ExecutionInput): Promise<Ju
   const stdout = normalizeText(lastResult?.stdout);
   const stderr = normalizeText(lastResult?.stderr);
   const compileOutput = normalizeText(lastResult?.compile_output);
-  const normalizedExpectedOutput = expectedOutput ? normalizeText(expectedOutput) : null;
+  const normalizedExpectedOutput = expectedOutput === undefined ? null : normalizeText(expectedOutput);
   const isEquivalent = areOutputsEquivalent(stdout, normalizedExpectedOutput);
-  const passed = normalizedExpectedOutput === null ? null : (lastResult?.status?.id === 3 || isEquivalent);
-  const resolvedStatus = passed ? "Accepted" : toSubmissionStatus(lastResult?.status?.id);
-  const resolvedJudgeStatus = passed ? "Accepted" : judgeStatus;
+  // Judge0 reports status 3 when the program finishes normally. Once output
+  // validation is performed locally, a completed run with different output is
+  // a wrong answer rather than an accepted submission.
+  const outcome = resolveJudge0Outcome({
+    statusId: lastResult?.status?.id,
+    judgeStatus,
+    hasExpectedOutput: normalizedExpectedOutput !== null,
+    isEquivalent,
+  });
+  const passed = outcome.passed;
+  const resolvedStatus = outcome.status ?? toSubmissionStatus(lastResult?.status?.id);
+  const resolvedJudgeStatus = outcome.judgeStatus;
 
   return {
     judgeToken: createResponse.token,

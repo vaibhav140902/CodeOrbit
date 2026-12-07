@@ -715,7 +715,7 @@ export function ResumeRoasterView() {
                   href="/pricing"
                   className="btn-primary text-xs font-semibold px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 whitespace-nowrap shadow-md shadow-cyan-500/20"
                 >
-                  ⚡ Get Pro Pass (₹499) →
+                  Get Deep JD Rewrite (₹99) →
                 </Link>
                 <Link href="/resume-builder" className="btn-secondary text-xs px-3.5 py-2">
                   Open Free Builder

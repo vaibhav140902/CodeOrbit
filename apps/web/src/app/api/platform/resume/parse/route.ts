@@ -40,11 +40,14 @@ export async function POST(request: NextRequest) {
     let extractedText = "";
 
     if (validatedUpload.type === "pdf") {
-      // Dynamic import to prevent bundler bundling issues
-      const pdfParseModule = await import("pdf-parse");
-      const pdfParse = pdfParseModule.default || pdfParseModule;
-      const pdfData = await pdfParse(buffer);
-      extractedText = pdfData.text || "";
+      const { PDFParse } = await import("pdf-parse");
+      const parser = new PDFParse({ data: buffer });
+      try {
+        const pdfData = await parser.getText();
+        extractedText = pdfData.text || "";
+      } finally {
+        await parser.destroy();
+      }
     } else if (validatedUpload.type === "docx") {
       const mammothModule = await import("mammoth");
       const mammoth = mammothModule.default || mammothModule;

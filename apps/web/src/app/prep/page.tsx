@@ -1,5 +1,1 @@
-import { redirect } from "next/navigation";
-
-export default function PrepPage() {
-  redirect("/tracks");
-}
+import {redirect} from "next/navigation";export default function Page(){redirect("/practice")}
