@@ -97,15 +97,7 @@ if __name__ == "__main__":
     raw = sys.stdin.read().strip()
     nums = _co_parse_array_int(raw, "nums")
     target = _co_parse_int(raw, "target", 0)
-    sol = Solution() if 'Solution' in globals() else None
-    if sol and hasattr(sol, 'twoSum'):
-        ans = sol.twoSum(nums, target)
-    elif 'twoSum' in globals():
-        ans = twoSum(nums, target)
-    elif 'solve' in globals():
-        ans = solve(nums, target)
-    else:
-        raise Exception("Function twoSum not found")
+    ans = _co_resolve('twoSum', globals(), 2)(nums, target)
     if ans is not None:
         print(" ".join(map(str, ans)))
 `,
@@ -294,15 +286,7 @@ if __name__ == "__main__":
     import sys
     raw = sys.stdin.read().strip()
     text = _co_parse_str(raw, "s")
-    sol = Solution() if 'Solution' in globals() else None
-    if sol and hasattr(sol, 'reverseString'):
-        ans = sol.reverseString(text)
-    elif 'reverseString' in globals():
-        ans = reverseString(text)
-    elif 'solve' in globals():
-        ans = solve(text)
-    else:
-        raise Exception("Function reverseString not found")
+    ans = _co_resolve('reverseString', globals(), 1)(text)
     print(ans)
 `,
     jsDriver: `
@@ -385,15 +369,7 @@ if __name__ == "__main__":
     import sys
     raw = sys.stdin.read().strip()
     text = _co_parse_str(raw, "s")
-    sol = Solution() if 'Solution' in globals() else None
-    if sol and hasattr(sol, 'isValid'):
-        ans = sol.isValid(text)
-    elif 'isValid' in globals():
-        ans = isValid(text)
-    elif 'solve' in globals():
-        ans = solve(text)
-    else:
-        raise Exception("Function isValid not found")
+    ans = _co_resolve('isValid', globals(), 1)(text)
     print(str(bool(ans)).lower())
 `,
     jsDriver: `
@@ -478,15 +454,7 @@ if __name__ == "__main__":
     lines = raw.splitlines() if raw else []
     nums = list(map(int, lines[0].split())) if lines else []
     target = int(lines[1]) if len(lines) > 1 else 0
-    sol = Solution() if 'Solution' in globals() else None
-    if sol and hasattr(sol, 'search'):
-        ans = sol.search(nums, target)
-    elif 'search' in globals():
-        ans = search(nums, target)
-    elif 'solve' in globals():
-        ans = solve(nums, target)
-    else:
-        raise Exception("Function search not found")
+    ans = _co_resolve('search', globals(), 2)(nums, target)
     print(ans)
 `,
     jsDriver: `
@@ -924,7 +892,7 @@ export function wrapCodeForExecution(
 
   if (language === "python") {
     const header = `from __future__ import annotations
-import sys, json, re
+import sys, json, re, types
 from typing import List, Dict, Optional, Tuple, Set
 
 def _co_parse_array_int(raw, param_name="nums"):
@@ -961,11 +929,62 @@ def _co_parse_str(raw, param_name="s"):
         return raw_s[1:-1]
     return raw_s
 
+def _co_resolve(expected_name, ns, arity=None):
+    snake = re.sub(r'([A-Z]+)', lambda m: '_' + m.group(1).lower(), expected_name).lstrip('_')
+    norm = lambda s: s.replace('_', '').lower()
+    want_norm = norm(expected_name)
+
+    for cls_name in ('Solution', 'solution'):
+        cls = ns.get(cls_name)
+        if isinstance(cls, type):
+            sol = cls()
+            for cand in (expected_name, snake, 'solve', 'solution'):
+                fn = getattr(sol, cand, None)
+                if callable(fn):
+                    return fn
+            pub = [m for m in dir(sol) if not m.startswith('_') and callable(getattr(sol, m))]
+            for m in pub:
+                if norm(m) == want_norm:
+                    return getattr(sol, m)
+            if len(pub) == 1:
+                return getattr(sol, pub[0])
+
+    for cand in (expected_name, snake, 'solve', 'solution'):
+        fn = ns.get(cand)
+        if callable(fn):
+            return fn
+
+    user_fns = [
+        (k, v) for k, v in ns.items()
+        if isinstance(v, types.FunctionType)
+        and not k.startswith('_co_')
+        and not k.startswith('_')
+        and getattr(v, '__module__', '__main__') == '__main__'
+    ]
+    for k, fn in user_fns:
+        if norm(k) == want_norm:
+            return fn
+    if arity is not None:
+        arity_matches = []
+        for k, fn in user_fns:
+            code_obj = getattr(fn, '__code__', None)
+            if code_obj is not None:
+                req = code_obj.co_argcount - (len(fn.__defaults__) if fn.__defaults__ else 0)
+                if req <= arity <= code_obj.co_argcount:
+                    arity_matches.append(fn)
+        if arity_matches:
+            return arity_matches[-1]
+    if user_fns:
+        return user_fns[-1][1]
+
+    raise Exception(f"Function {expected_name} not found")
+
 `;
+    const cleanedUserCode = userCode.replace(/^\s*from\s+__future__\s+import\s+[^\r\n]+(?:\r?\n|$)/gm, "");
     if (spec?.pythonDriver) {
-      return `${header}${userCode}\n${spec.pythonDriver}`;
+      return `${header}${cleanedUserCode}\n${spec.pythonDriver}`;
     }
-    return `${header}${userCode}`;
+    return `${header}${cleanedUserCode}`;
   }
 
   if (language === "javascript") {

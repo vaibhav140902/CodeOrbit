@@ -158,6 +158,40 @@ assert.strictEqual(pyRunVP.status, 0, `Python isValid crashed: ${pyRunVP.stderr}
 assert(areOutputsEquivalent(pyRunVP.stdout.trim(), "true"), `isValid output: ${pyRunVP.stdout}`);
 console.log("✓ Python valid-parentheses parsed 's = \"()[]{}\"' -> " + pyRunVP.stdout.trim());
 
+// 6. Python flexible naming & duplicate __future__ resilience on two-sum
+const flexibleCases = [
+  {
+    label: "snake_case standalone def two_sum",
+    code: `from __future__ import annotations\ndef two_sum(nums: list[int], target: int) -> list[int]:\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen: return [seen[target - x], i]\n        seen[x] = i\n    return []`,
+  },
+  {
+    label: "class Solution with def two_sum",
+    code: `class Solution:\n    def two_sum(self, nums, target):\n        seen = {}\n        for i, x in enumerate(nums):\n            if target - x in seen: return [seen[target - x], i]\n            seen[x] = i`,
+  },
+  {
+    label: "class Solution with def solve",
+    code: `class Solution:\n    def solve(self, nums, target):\n        seen = {}\n        for i, x in enumerate(nums):\n            if target - x in seen: return [seen[target - x], i]\n            seen[x] = i`,
+  },
+  {
+    label: "custom helper + arity-matched def find_pair",
+    code: `def _unused_helper(x):\n    return x\n\ndef find_pair(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen: return [seen[target - x], i]\n        seen[x] = i`,
+  },
+];
+
+for (const tc of flexibleCases) {
+  const wrapped = wrapCodeForExecution("two-sum", "python", tc.code);
+  const run = spawnSync("python3", ["-c", wrapped], {
+    input: "nums = [2,7,11,15], target = 9",
+    encoding: "utf8",
+  });
+  assert.strictEqual(run.status, 0, `${tc.label} crashed: ${run.stderr}`);
+  assert(
+    areOutputsEquivalent(run.stdout.trim(), "[0,1]"),
+    `${tc.label} output mismatch: ${run.stdout}`
+  );
+  console.log(`✓ Python two-sum (${tc.label}) -> ${run.stdout.trim()}`);
+}
+
 console.log("----------------------------------------------------------------");
 console.log("ALL LEETCODE MULTI-FORMAT HARNESS TESTS PASSED (100%)");
 console.log("----------------------------------------------------------------");

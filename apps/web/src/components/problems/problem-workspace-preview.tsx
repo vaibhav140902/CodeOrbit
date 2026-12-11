@@ -167,6 +167,7 @@ export function ProblemWorkspacePreview({
   const skipAutosaveRef = useRef(true);
   const hasEditedSinceLoadRef = useRef(false);
   const hasManuallySelectedLanguageRef = useRef(false);
+  const skipTemplateLoadOnLangSwitchRef = useRef(false);
 
   const editorTheme = "codeorbit-light";
   const guestMode = !authLoading && !user;
@@ -248,7 +249,8 @@ export function ProblemWorkspacePreview({
     if (!trimmed) return null;
     if (
       /^\s*def\s+[a-zA-Z0-9_]+\s*\(/m.test(trimmed) ||
-      /^\s*class\s+Solution\s*:\s*\n\s*def\s+/m.test(trimmed) ||
+      /^\s*class\s+[Ss]olution\s*:/m.test(trimmed) ||
+      /^\s*from\s+(?:typing|__future__|collections|math|heapq|itertools)\s+import\b/m.test(trimmed) ||
       /:\s*list\[int\]/m.test(trimmed) ||
       /\b(elif|enumerate|range|len)\s*\(/m.test(trimmed)
     ) {
@@ -278,6 +280,10 @@ export function ProblemWorkspacePreview({
 
   // Load draft when problem or language changes
   useEffect(() => {
+    if (skipTemplateLoadOnLangSwitchRef.current) {
+      skipTemplateLoadOnLangSwitchRef.current = false;
+      return;
+    }
     const storedDraft = readLocalProblemDraft(problem.id, selectedLanguage);
     const nextRuntimeSpec = getProblemRuntimeSpec(problem);
     const initialCode = storedDraft?.code ?? getTemplateForLanguage(problem, selectedLanguage);
@@ -285,6 +291,7 @@ export function ProblemWorkspacePreview({
     if (!hasManuallySelectedLanguageRef.current) {
       const detected = detectCodeLanguage(initialCode);
       if (detected && detected !== selectedLanguage) {
+        skipTemplateLoadOnLangSwitchRef.current = true;
         setSelectedLanguage(detected);
         return;
       }
@@ -418,10 +425,11 @@ export function ProblemWorkspacePreview({
     hasEditedSinceLoadRef.current = true;
     setAutosaveState("saving");
 
-    // Auto-switch on paste when untouched by manual selection
+    // Auto-switch on paste when untouched by manual selection without overwriting the pasted code
     if (!hasManuallySelectedLanguageRef.current && value.length - code.length > 20) {
       const detected = detectCodeLanguage(value);
       if (detected && detected !== selectedLanguage) {
+        skipTemplateLoadOnLangSwitchRef.current = true;
         setSelectedLanguage(detected);
         toast.info(
           `Detected ${languageOptions.find((o) => o.value === detected)?.label ?? detected} syntax — switched editor runner.`,
@@ -480,9 +488,10 @@ export function ProblemWorkspacePreview({
     // Auto-detect if user wrote Python syntax while TypeScript/JavaScript was selected
     if (
       (selectedLanguage === "typescript" || selectedLanguage === "javascript") &&
-      (/^\s*def\s+[a-zA-Z0-9_]+\s*\(/.test(code) || /^\s*class\s+Solution\s*:\s*\n\s*def\s+/.test(code))
+      detectCodeLanguage(code) === "python"
     ) {
       effectiveLanguage = "python";
+      skipTemplateLoadOnLangSwitchRef.current = true;
       setSelectedLanguage("python");
       toast.info("Detected Python syntax — switched runner to Python 3.12.", "Language Auto-Detected");
     }
@@ -510,16 +519,24 @@ export function ProblemWorkspacePreview({
           }
         );
 
+        const stderrText = clientRes.stderr ?? "";
         const isEnvRestriction =
           !clientRes.stdout &&
-          (clientRes.stderr?.includes("Content Security Policy") ||
-            clientRes.stderr?.includes("unsafe-eval") ||
-            clientRes.stderr?.includes("unavailable") ||
-            clientRes.stderr?.includes("EvalError"));
+          (stderrText.includes("Content Security Policy") ||
+            stderrText.includes("unsafe-eval") ||
+            stderrText.includes("EvalError") ||
+            stderrText.includes("Worker initialization blocked") ||
+            stderrText.includes("Pyodide worker") ||
+            stderrText.includes("importScripts") ||
+            stderrText.includes("Failed to fetch") ||
+            stderrText.includes("not supported in the instant client sandbox") ||
+            stderrText.includes("unavailable"));
 
-        if (!isEnvRestriction && clientRes.status !== "Runtime Error") {
+        if (!isEnvRestriction) {
+          const effectiveLabel =
+            languageOptions.find((o) => o.value === effectiveLanguage)?.label ?? effectiveLanguage;
           setConsoleStatus(clientRes.status);
-          setRuntimeLabel(`Instant Sandbox • ${selectedLanguageLabel} (${clientRes.timeSeconds}s)`);
+          setRuntimeLabel(`Instant Sandbox • ${effectiveLabel} (${clientRes.timeSeconds}s)`);
           setExecutionResult({
             status: clientRes.status,
             judgeStatus: clientRes.judgeStatus,
@@ -532,7 +549,13 @@ export function ProblemWorkspacePreview({
             passed: clientRes.passed,
           });
           setRawConsoleOutput(clientRes.stdout || clientRes.stderr || clientRes.message);
-          setNotice("Sample test evaluated instantly in client sandbox (0ms server latency).");
+          setNotice(
+            clientRes.passed === false ||
+              clientRes.status === "Runtime Error" ||
+              clientRes.status === "Time Limit Exceeded"
+              ? `Client sandbox finished: ${clientRes.status}.`
+              : "Sample test evaluated instantly in client sandbox (0ms server latency)."
+          );
           if (clientRes.passed) {
             toast.success(
               `Verdict: ${clientRes.status} • ${Math.round(parseFloat(clientRes.timeSeconds) * 1000)}ms`,
@@ -541,12 +564,13 @@ export function ProblemWorkspacePreview({
           } else {
             toast.error(`Verdict: ${clientRes.status}`, "Test Output Check");
           }
+          setMobileTab("console");
           setRunning(false);
           return;
         }
 
         if (isEnvRestriction) {
-          console.warn("Client sandbox CSP restriction, falling back to authenticated Judge0 runner:", clientRes.stderr);
+          console.warn("Client sandbox CSP/worker fallback to Judge0:", clientRes.stderr);
         }
       } catch (clientErr) {
         console.warn("Client sandbox fallback to Judge0:", clientErr);
@@ -580,7 +604,11 @@ export function ProblemWorkspacePreview({
         passed: response.passed,
       });
       setRawConsoleOutput(response.stdout || response.stderr || response.compileOutput || response.message);
-      setNotice("Run completed successfully via authenticated Judge0 runner.");
+      setNotice(
+        response.passed === true || response.status === "Accepted"
+          ? "Run completed successfully via authenticated Judge0 runner."
+          : `Judge0 execution finished: ${response.status}. Check Execution Output below.`
+      );
 
       if (response.passed) {
         const ms = response.timeSeconds ? `${Math.round(parseFloat(response.timeSeconds) * 1000)}ms` : "";
@@ -632,9 +660,10 @@ export function ProblemWorkspacePreview({
     let effectiveLanguage = selectedLanguage;
     if (
       (selectedLanguage === "typescript" || selectedLanguage === "javascript") &&
-      (/^\s*def\s+[a-zA-Z0-9_]+\s*\(/.test(code) || /^\s*class\s+Solution\s*:\s*\n\s*def\s+/.test(code))
+      detectCodeLanguage(code) === "python"
     ) {
       effectiveLanguage = "python";
+      skipTemplateLoadOnLangSwitchRef.current = true;
       setSelectedLanguage("python");
     }
 
@@ -1228,6 +1257,7 @@ export function ProblemWorkspacePreview({
                 type="button"
                 onClick={() => {
                   hasManuallySelectedLanguageRef.current = true;
+                  skipTemplateLoadOnLangSwitchRef.current = true;
                   setSelectedLanguage(detectedLanguage);
                 }}
                 className="rounded-md border border-[#ead0b3] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#141413] hover:bg-[#F4F2EC]"
