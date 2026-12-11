@@ -164,13 +164,67 @@ function runJsInWorker(
 
 let cachedPyodideWorker: Worker | null = null;
 let cachedPyodideWorkerUrl: string | null = null;
+let pyodideReady = false;
 let pyodideRequestId = 0;
+
+interface NetworkInfoLike {
+  saveData?: boolean;
+  effectiveType?: string;
+  downlink?: number;
+}
+
+function isConstrainedConnection(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const conn = (navigator as Navigator & { connection?: NetworkInfoLike }).connection;
+  if (!conn) return false;
+  if (conn.saveData) return true;
+  if (conn.effectiveType === "slow-2g" || conn.effectiveType === "2g") return true;
+  // Chrome DevTools "Slow 4G" / throttled links report downlink around 0.4-1.0 Mbps.
+  if (typeof conn.downlink === "number" && conn.downlink > 0 && conn.downlink < 1.2) {
+    return true;
+  }
+  return false;
+}
+
 type PendingPyodideRequest = {
-  resolve: (res: { stdout: string | null; stderr: string | null; isTimeout?: boolean }) => void;
+  resolve: (res: {
+    stdout: string | null;
+    stderr: string | null;
+    isTimeout?: boolean;
+    execElapsedMs?: number;
+  }) => void;
   onStatus?: (msg: string) => void;
-  timer: any;
+  initTimer: ReturnType<typeof setTimeout> | null;
+  execTimer: ReturnType<typeof setTimeout> | null;
+  execStartMs: number | null;
+  execTimeoutMs: number;
 };
 const pendingPyodideRequests = new Map<number, PendingPyodideRequest>();
+
+function clearPendingTimers(req: PendingPyodideRequest) {
+  if (req.initTimer) {
+    clearTimeout(req.initTimer);
+    req.initTimer = null;
+  }
+  if (req.execTimer) {
+    clearTimeout(req.execTimer);
+    req.execTimer = null;
+  }
+}
+
+function resetPyodideWorker() {
+  pyodideReady = false;
+  if (cachedPyodideWorker) {
+    cachedPyodideWorker.terminate();
+    cachedPyodideWorker = null;
+  }
+  if (cachedPyodideWorkerUrl) {
+    try {
+      URL.revokeObjectURL(cachedPyodideWorkerUrl);
+    } catch {}
+    cachedPyodideWorkerUrl = null;
+  }
+}
 
 function getOrCreatePyodideWorker(): Worker {
   if (cachedPyodideWorker) {
@@ -191,6 +245,7 @@ function getOrCreatePyodideWorker(): Worker {
           const py = await loadPyodide({
             indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"
           });
+          self.postMessage({ type: "runtime_ready" });
           self.postMessage({ type: "status", message: "Python runtime ready." });
           pyodideInstance = py;
           return py;
@@ -216,6 +271,7 @@ function getOrCreatePyodideWorker(): Worker {
           "sys.stdin = io.StringIO(__codeorbit_stdin__)\\n"
         );
 
+        self.postMessage({ id, type: "exec_start" });
         await py.runPythonAsync(code);
 
         self.postMessage({
@@ -243,6 +299,11 @@ function getOrCreatePyodideWorker(): Worker {
 
   cachedPyodideWorker.onmessage = (event) => {
     const data = event.data;
+    if (data.type === "runtime_ready") {
+      pyodideReady = true;
+      return;
+    }
+
     if (data.type === "status") {
       // Broadcast status message to all active requests
       for (const req of pendingPyodideRequests.values()) {
@@ -251,22 +312,48 @@ function getOrCreatePyodideWorker(): Worker {
       return;
     }
 
+    if (data.type === "exec_start" && typeof data.id === "number") {
+      pyodideReady = true;
+      const req = pendingPyodideRequests.get(data.id);
+      if (req) {
+        if (req.initTimer) {
+          clearTimeout(req.initTimer);
+          req.initTimer = null;
+        }
+        req.execStartMs = performance.now();
+        req.execTimer = setTimeout(() => {
+          pendingPyodideRequests.delete(data.id);
+          resetPyodideWorker();
+          req.resolve({
+            stdout: null,
+            stderr: `Time Limit Exceeded (${req.execTimeoutMs}ms execution ceiling).`,
+            isTimeout: true,
+          });
+        }, req.execTimeoutMs);
+      }
+      return;
+    }
+
     if (data.type === "result" && typeof data.id === "number") {
       const req = pendingPyodideRequests.get(data.id);
       if (req) {
-        clearTimeout(req.timer);
+        clearPendingTimers(req);
         pendingPyodideRequests.delete(data.id);
+        const execElapsedMs =
+          req.execStartMs !== null ? Math.max(1, performance.now() - req.execStartMs) : undefined;
         req.resolve({
           stdout: data.stdout,
           stderr: data.stderr || data.error,
+          execElapsedMs,
         });
       }
     }
   };
 
   cachedPyodideWorker.onerror = (err) => {
+    resetPyodideWorker();
     for (const [id, req] of pendingPyodideRequests.entries()) {
-      clearTimeout(req.timer);
+      clearPendingTimers(req);
       req.resolve({
         stdout: null,
         stderr: `Pyodide worker error: ${err.message}`,
@@ -282,8 +369,23 @@ function runPythonInPyodide(
   code: string,
   stdin: string,
   onStatus?: (msg: string) => void,
-  timeoutMs: number = 8000
-): Promise<{ stdout: string | null; stderr: string | null; isTimeout?: boolean }> {
+  execTimeoutMs: number = 5000,
+  initTimeoutMs: number = 8000
+): Promise<{
+  stdout: string | null;
+  stderr: string | null;
+  isTimeout?: boolean;
+  execElapsedMs?: number;
+}> {
+  // On constrained connections (e.g. Slow 4G / Save-Data), avoid stalling 10s downloading 12MB WASM;
+  // hand off immediately to Judge0 server execution once unless Pyodide is already warm in memory.
+  if (!pyodideReady && isConstrainedConnection()) {
+    return Promise.resolve({
+      stdout: null,
+      stderr: "Pyodide WASM unavailable on constrained connection; falling back to Judge0 runner.",
+    });
+  }
+
   return new Promise((resolve) => {
     let worker: Worker;
     try {
@@ -298,25 +400,26 @@ function runPythonInPyodide(
 
     const id = ++pyodideRequestId;
 
-    const timer = setTimeout(() => {
+    // Phase 1 timer guards slow/blocked WASM downloads cleanly without falsely reporting algorithm TLE.
+    const initTimer = setTimeout(() => {
+      const req = pendingPyodideRequests.get(id);
+      if (!req) return;
       pendingPyodideRequests.delete(id);
-      // Terminate stuck worker on timeout to avoid hanging the browser thread
-      if (cachedPyodideWorker) {
-        cachedPyodideWorker.terminate();
-        cachedPyodideWorker = null;
-        if (cachedPyodideWorkerUrl) {
-          try { URL.revokeObjectURL(cachedPyodideWorkerUrl); } catch (_) {}
-          cachedPyodideWorkerUrl = null;
-        }
-      }
+      resetPyodideWorker();
       resolve({
         stdout: null,
-        stderr: `Time Limit Exceeded (${timeoutMs}ms execution ceiling).`,
-        isTimeout: true,
+        stderr: "Pyodide WASM runtime initialization unavailable within network budget.",
       });
-    }, timeoutMs);
+    }, pyodideReady ? 4000 : initTimeoutMs);
 
-    pendingPyodideRequests.set(id, { resolve, onStatus, timer });
+    pendingPyodideRequests.set(id, {
+      resolve,
+      onStatus,
+      initTimer,
+      execTimer: null,
+      execStartMs: null,
+      execTimeoutMs,
+    });
     worker.postMessage({ id, code, stdin });
   });
 }
@@ -337,11 +440,16 @@ export async function executeInClientSandbox(
 
   const wrappedCode = problemId ? wrapCodeForExecution(problemId, language, sourceCode) : sourceCode;
 
-  let execRes: { stdout: string | null; stderr: string | null; isTimeout?: boolean };
+  let execRes: {
+    stdout: string | null;
+    stderr: string | null;
+    isTimeout?: boolean;
+    execElapsedMs?: number;
+  };
 
   if (language === "python") {
-    onStatus?.("Preparing Python Pyodide sandbox...");
-    execRes = await runPythonInPyodide(wrappedCode, stdin, onStatus, 10000);
+    onStatus?.(pyodideReady ? "Running in warm Python WASM..." : "Preparing Python Pyodide sandbox...");
+    execRes = await runPythonInPyodide(wrappedCode, stdin, onStatus, 5000, 8000);
   } else if (language === "javascript" || language === "typescript") {
     let executableJs = wrappedCode;
     if (language === "typescript") {
@@ -361,7 +469,7 @@ export async function executeInClientSandbox(
     };
   }
 
-  const elapsedMs = performance.now() - startTime;
+  const elapsedMs = execRes.execElapsedMs ?? performance.now() - startTime;
   const timeSeconds = (elapsedMs / 1000).toFixed(3);
 
   if (execRes.isTimeout) {

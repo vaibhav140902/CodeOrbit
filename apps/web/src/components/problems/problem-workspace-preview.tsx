@@ -527,6 +527,7 @@ export function ProblemWorkspacePreview({
             stderrText.includes("EvalError") ||
             stderrText.includes("Worker initialization blocked") ||
             stderrText.includes("Pyodide worker") ||
+            stderrText.includes("Pyodide WASM") ||
             stderrText.includes("importScripts") ||
             stderrText.includes("Failed to fetch") ||
             stderrText.includes("not supported in the instant client sandbox") ||
