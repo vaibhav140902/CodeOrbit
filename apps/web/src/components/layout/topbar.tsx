@@ -65,7 +65,7 @@ export function Topbar() {
                 Sign out
               </button>
             ) : (
-              <Link href="/login?redirect=/recruiters" className="v2-button secondary v2-btn-sm">
+              <Link href="/login?redirect=/recruiters" className="v2-button ghost v2-btn-sm">
                 Recruiter Sign in
               </Link>
             )}
@@ -110,8 +110,8 @@ export function Topbar() {
             </Link>
           )}
           {!user ? (
-            <Link href="/login" className="v2-button secondary v2-btn-sm">
-              Login
+            <Link href="/login" className="v2-button ghost v2-btn-sm">
+              Sign in
             </Link>
           ) : (
             <div className="v2-avatar-wrap">

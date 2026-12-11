@@ -40,11 +40,16 @@ export function BeforeAfter() {
   const active = SAMPLES.find((s) => s.id === selected) || SAMPLES[0];
 
   return (
-    <section className="v2-section" aria-label="Interactive redacted transformation preview">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: "16px", marginBottom: "20px" }}>
+    <section
+      className="border-t border-[#E6E3DC] pt-12 pb-8"
+      aria-label="Interactive redacted transformation preview"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <p className="v2-eyebrow">Interactive preview (PII-redacted)</p>
-          <h2>How CodeOrbit turns buzzword bullets into verifiable claims.</h2>
+          <p className="v2-eyebrow">Interactive Preview · PII-Redacted</p>
+          <h2 className="font-serif text-3xl sm:text-4xl font-normal tracking-[-0.02em] leading-[1.08] text-[#141413]">
+            Buzzword bullets turned into verifiable claims.
+          </h2>
         </div>
         <div className="v2-segmented" role="group" aria-label="Switch sample resume bullet">
           {SAMPLES.map((sample) => (
@@ -60,25 +65,94 @@ export function BeforeAfter() {
         </div>
       </div>
 
-      <div className="v2-panel">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "14px" }}>
-          <span className="v2-pill ok">{active.roleTag}</span>
-          <span className="v2-tag">Redacted candidate snippet · Zero invented numbers</span>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-7 v2-panel flex flex-col justify-between p-6 sm:p-7">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
+              <span className="v2-pill ok">{active.roleTag}</span>
+              <span className="v2-tag">Redacted Snippet · Zero Invented Metrics</span>
+            </div>
+
+            <div className="v2-demo space-y-4">
+              <div>
+                <span className="v2-tag block mb-1.5">Before · Vague Claim</span>
+                <del>{active.before}</del>
+              </div>
+              <div>
+                <span className="v2-tag block mb-1.5 text-[#0F766E]">
+                  After · Observable Engineering Scope
+                </span>
+                <ins>{active.after}</ins>
+              </div>
+            </div>
+          </div>
+
+          <p className="mt-5 pt-4 border-t border-[#E6E3DC] text-sm text-[#5C5A55] leading-relaxed mb-0">
+            {active.note}
+          </p>
         </div>
 
-        <div className="v2-demo">
-          <div style={{ marginBottom: "12px" }}>
-            <span className="v2-tag" style={{ display: "block", marginBottom: "4px" }}>Before (ATS Noise)</span>
-            <del>{active.before}</del>
-          </div>
+        <aside
+          className="lg:col-span-5 v2-panel p-6 sm:p-7 flex flex-col justify-between bg-[#FFFFFF]"
+          aria-label="Sample Readiness Structure Preview"
+        >
           <div>
-            <span className="v2-tag" style={{ display: "block", marginBottom: "4px", color: "var(--v2-accent)" }}>
-              After (Concrete Engineering Evidence)
-            </span>
-            <ins>{active.after}</ins>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <span className="v2-tag">Verified Readiness Structure</span>
+              <span className="v2-pill">Illustrative Preview</span>
+            </div>
+
+            <div className="flex items-baseline gap-2 border-b border-[#E6E3DC] pb-4 mb-5">
+              <span className="font-mono text-4xl font-semibold tracking-[-0.03em] tabular-nums text-[#141413]">
+                100
+              </span>
+              <span className="font-mono text-xs uppercase tracking-[0.08em] text-[#5C5A55]">
+                pt rubric · Merit-equal
+              </span>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <div className="flex justify-between text-xs font-mono text-[#141413] tabular-nums">
+                  <span>Server-Verified Coding</span>
+                  <span>0–40 pts</span>
+                </div>
+                <div className="v2-meter-track">
+                  <div className="v2-meter-fill" style={{ width: "40%" }} />
+                </div>
+                <p className="mt-1 text-xs text-[#5C5A55]">
+                  Easy cap 10 + Med/Hard breadth 15 + Situational 15
+                </p>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs font-mono text-[#141413] tabular-nums">
+                  <span>4-Stage GitHub Audits</span>
+                  <span>0–40 pts</span>
+                </div>
+                <div className="v2-meter-track">
+                  <div className="v2-meter-fill" style={{ width: "40%" }} />
+                </div>
+                <p className="mt-1 text-xs text-[#5C5A55]">
+                  Commits, secret hygiene, live demo &amp; 3-Q file defense
+                </p>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs font-mono text-[#141413] tabular-nums">
+                  <span>Resume Evidence Alignment</span>
+                  <span>0–20 pts</span>
+                </div>
+                <div className="v2-meter-track">
+                  <div className="v2-meter-fill" style={{ width: "20%" }} />
+                </div>
+                <p className="mt-1 text-xs text-[#5C5A55]">
+                  Zero points from streaks, payments, or roast count
+                </p>
+              </div>
+            </div>
           </div>
-        </div>
-        <p className="v2-note" style={{ marginBottom: 0 }}>{active.note}</p>
+        </aside>
       </div>
     </section>
   );

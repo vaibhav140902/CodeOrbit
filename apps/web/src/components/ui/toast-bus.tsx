@@ -91,36 +91,36 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <aside aria-label="Notifications" className="fixed bottom-4 right-4 z-50 flex flex-col gap-2.5 max-w-sm sm:max-w-md w-[calc(100vw-32px)] sm:w-auto pointer-events-none">
         {toasts.map((t) => {
           const typeStyles = {
-            success: "border-emerald-500/40 bg-emerald-950/90 text-emerald-100 shadow-emerald-950/50",
-            error: "border-rose-500/40 bg-rose-950/90 text-rose-100 shadow-rose-950/50",
-            warning: "border-amber-500/40 bg-amber-950/90 text-amber-100 shadow-amber-950/50",
-            info: "border-cyan-500/40 bg-slate-900/95 text-slate-100 shadow-cyan-950/50",
+            success: "border-[#b7dbd6] bg-[#FFFFFF] text-[#141413]",
+            error: "border-[#fecaca] bg-[#FFFFFF] text-[#B91C1C]",
+            warning: "border-[#ead0b3] bg-[#FFFFFF] text-[#B45309]",
+            info: "border-[#E6E3DC] bg-[#FFFFFF] text-[#141413]",
           }[t.type];
 
           const icon = {
-            success: "✓",
-            error: "✕",
-            warning: "⚠",
-            info: "ℹ",
+            success: "OK",
+            error: "ERR",
+            warning: "WRN",
+            info: "INF",
           }[t.type];
 
           return (
             <div
               key={t.id}
               role="alert"
-              className={`pointer-events-auto flex items-start gap-3 rounded-xl border p-3.5 shadow-xl backdrop-blur-md transition-all duration-200 animate-in fade-in slide-in-from-bottom-2 ${typeStyles}`}
+              className={`pointer-events-auto flex items-start gap-3 rounded-xl border p-3.5 shadow-[0_2px_12px_-4px_rgba(20,20,18,0.12)] transition-all duration-150 ${typeStyles}`}
             >
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-bold font-mono">
+              <span className="flex px-1.5 h-5 shrink-0 items-center justify-center rounded-full bg-[#F4F2EC] border border-[#E6E3DC] text-[10px] font-mono font-medium text-[#5C5A55]">
                 {icon}
               </span>
               <div className="flex-1 text-xs leading-relaxed">
-                {t.title && <div className="font-bold text-white mb-0.5">{t.title}</div>}
-                <div>{t.message}</div>
+                {t.title && <div className="font-semibold text-[#141413] mb-0.5">{t.title}</div>}
+                <div className="text-[#5C5A55]">{t.message}</div>
               </div>
               <button
                 type="button"
                 onClick={() => removeToast(t.id)}
-                className="shrink-0 text-white/50 hover:text-white text-xs font-bold p-0.5"
+                className="shrink-0 text-[#8A8780] hover:text-[#141413] text-xs font-medium px-1"
                 aria-label="Dismiss notification"
               >
                 ✕

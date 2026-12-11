@@ -202,35 +202,59 @@ export function ReadinessWorkspace() {
 
   return (
     <section aria-label="Verified Readiness Workspace">
-      <div className="v2-grid-3" style={{ marginBottom: "28px" }}>
-        <article className="v2-panel">
-          <span className="v2-tag">Composite score</span>
+      <div className="v2-grid-3 mb-8">
+        <article className="v2-panel p-6">
+          <span className="v2-tag">Composite Score</span>
           <div className="v2-stat">{data ? (data.total ?? "Not Assessed") : "—"}</div>
-          <p style={{ marginBottom: 0 }}>
+          <div className="mt-2 pt-3 border-t border-[#E6E3DC] font-mono text-[11px] text-[#5C5A55] tabular-nums">
             {data?.eligible
-              ? "Composite eligible · 40% Coding + 40% Projects + 20% Resume"
-              : `Requires >=10 DSA (${data?.verifiedProblems ?? 0}/10) & >=1 audited project (${data?.eligibleProjects ?? 0}/1).`}
-          </p>
+              ? "Eligible · 40 Coding + 40 Projects + 20 Resume"
+              : `Requires >=10 DSA (${data?.verifiedProblems ?? 0}/10) & >=1 project (${data?.eligibleProjects ?? 0}/1)`}
+          </div>
         </article>
 
-        <article className="v2-panel">
-          <span className="v2-tag">Coding · {data?.coding ?? 0}/40</span>
-          <div className="v2-meter-track">
-            <div className="v2-meter-fill" style={{ width: `${Math.min(100, ((data?.coding ?? 0) / 40) * 100)}%` }} />
+        <article className="v2-panel p-6">
+          <div className="flex items-center justify-between">
+            <span className="v2-tag">Coding Mastery</span>
+            <span className="font-mono text-xs font-medium text-[#141413] tabular-nums">{data?.coding ?? 0}/40</span>
           </div>
-          <p style={{ marginTop: "10px", marginBottom: 0 }}>
-            Easy: {data?.subscores.easy ?? 0}/10 · Breadth: {data?.subscores.breadth ?? 0}/15 · Situational: {data?.subscores.situational ?? 0}/15
-          </p>
+          <div className="grid grid-cols-3 gap-1.5 mt-3">
+            <div className="v2-meter-track mt-0" title="Easy (max 10)">
+              <div className="v2-meter-fill" style={{ width: `${Math.min(100, ((data?.subscores.easy ?? 0) / 10) * 100)}%` }} />
+            </div>
+            <div className="v2-meter-track mt-0" title="Med/Hard Breadth (max 15)">
+              <div className="v2-meter-fill" style={{ width: `${Math.min(100, ((data?.subscores.breadth ?? 0) / 15) * 100)}%` }} />
+            </div>
+            <div className="v2-meter-track mt-0" title="Situational (max 15)">
+              <div className="v2-meter-fill" style={{ width: `${Math.min(100, ((data?.subscores.situational ?? 0) / 15) * 100)}%` }} />
+            </div>
+          </div>
+          <div className="mt-4 pt-3 border-t border-[#E6E3DC] grid grid-cols-3 gap-2 font-mono text-[11px] text-[#5C5A55] tabular-nums">
+            <span>Easy {data?.subscores.easy ?? 0}/10</span>
+            <span>Med {data?.subscores.breadth ?? 0}/15</span>
+            <span>Sit {data?.subscores.situational ?? 0}/15</span>
+          </div>
         </article>
 
-        <article className="v2-panel">
-          <span className="v2-tag">Projects {data?.projects ?? 0}/40 · Resume {data?.resume ?? 0}/20</span>
-          <div className="v2-meter-track">
-            <div className="v2-meter-fill" style={{ width: `${Math.min(100, (((data?.projects ?? 0) + (data?.resume ?? 0)) / 60) * 100)}%` }} />
+        <article className="v2-panel p-6">
+          <div className="flex items-center justify-between">
+            <span className="v2-tag">Projects &amp; Resume</span>
+            <span className="font-mono text-xs font-medium text-[#141413] tabular-nums">
+              {(data?.projects ?? 0) + (data?.resume ?? 0)}/60
+            </span>
           </div>
-          <p style={{ marginTop: "10px", marginBottom: 0 }}>
-            Payments and streaks grant 0 readiness points.
-          </p>
+          <div className="grid grid-cols-2 gap-1.5 mt-3">
+            <div className="v2-meter-track mt-0" title="Projects (max 40)">
+              <div className="v2-meter-fill" style={{ width: `${Math.min(100, ((data?.projects ?? 0) / 40) * 100)}%` }} />
+            </div>
+            <div className="v2-meter-track mt-0" title="Resume Evidence Alignment (max 20)">
+              <div className="v2-meter-fill" style={{ width: `${Math.min(100, ((data?.resume ?? 0) / 20) * 100)}%` }} />
+            </div>
+          </div>
+          <div className="mt-4 pt-3 border-t border-[#E6E3DC] flex justify-between font-mono text-[11px] text-[#5C5A55] tabular-nums">
+            <span>Projects {data?.projects ?? 0}/40</span>
+            <span>Resume {data?.resume ?? 0}/20</span>
+          </div>
         </article>
       </div>
 

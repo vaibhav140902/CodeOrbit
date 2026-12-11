@@ -28,13 +28,14 @@ const defineThemes = (monaco: Monaco) => {
     rules: [],
     colors: {
       "editor.background": "#ffffff",
-      "editor.lineHighlightBackground": "#f8fafc",
-      "editorLineNumber.foreground": "#94a3b8",
-      "editorLineNumber.activeForeground": "#0f172a",
-      "editorCursor.foreground": "#0369a1",
-      "editor.selectionBackground": "#bae6fd",
-      "editor.inactiveSelectionBackground": "#e2e8f0",
-      "editorGutter.background": "#f8fafc",
+      "editor.foreground": "#141413",
+      "editor.lineHighlightBackground": "#f4f2ec",
+      "editorLineNumber.foreground": "#8a8780",
+      "editorLineNumber.activeForeground": "#141413",
+      "editorCursor.foreground": "#144a38",
+      "editor.selectionBackground": "#d8ebe3",
+      "editor.inactiveSelectionBackground": "#eae7df",
+      "editorGutter.background": "#faf9f6",
     },
   });
 };
@@ -129,7 +130,7 @@ export function ProblemCodeEditor({
         language={language}
         value={code}
         loading={
-          <div className="flex h-full items-center justify-center text-sm text-slate-300">
+          <div className="flex h-full items-center justify-center text-sm text-[#5C5A55] bg-[#FFFFFF]">
             Loading Monaco editor...
           </div>
         }
@@ -140,7 +141,7 @@ export function ProblemCodeEditor({
         options={{
           automaticLayout: true,
           minimap: { enabled: false },
-          fontFamily: "IBM Plex Mono, monospace",
+          fontFamily: "var(--font-mono), JetBrains Mono, ui-monospace, monospace",
           fontSize: 14,
           lineHeight: 24,
           scrollBeyondLastLine: false,

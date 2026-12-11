@@ -242,25 +242,15 @@ export function RecruiterWorkspace() {
 
   return (
     <section aria-label="Recruiter Hiring Desk">
-      {!user && (
-        <div className="v2-status">
-          Sign in with Google or email on{" "}
-          <Link href="/login?redirect=/recruiters" style={{ color: "var(--v2-accent)", fontWeight: 600 }}>
-            Recruiter Sign in
-          </Link>{" "}
-          to generate and save free Anti-AI Hiring Kits, search opted-in talent, or reserve intro credits.
-        </div>
-      )}
-
       <div className="v2-tabs" role="tablist" aria-label="Recruiter sections">
         <button type="button" role="tab" aria-pressed={tab === "kit"} onClick={() => setTab("kit")}>
-          1. Free Anti-AI Hiring Kit
+          Anti-AI Hiring Kit
         </button>
         <button type="button" role="tab" aria-pressed={tab === "search"} onClick={() => setTab("search")}>
-          2. Search Opted-In Talent
+          Opted-In Talent
         </button>
         <button type="button" role="tab" aria-pressed={tab === "credits"} onClick={() => setTab("credits")}>
-          3. Intro Credits ({overview?.credits.available ?? 0} available)
+          Intro Credits ({overview?.credits.available ?? 0})
         </button>
       </div>
 
@@ -268,11 +258,24 @@ export function RecruiterWorkspace() {
       {error && <div className="v2-status v2-error" role="alert">{error}</div>}
 
       {tab === "kit" && (
-        <div className="v2-grid">
-          <form onSubmit={handleGenerateKit} className="v2-panel">
-            <h2>Paste any fresher / SDE-1 JD</h2>
-            <p>
-              Returns an India 2026 compensation benchmark, JD bloat audit, 3 knockout questions, a 60-min machine coding brief, 3 live defense mutations, 0–4 rubric, and 60s GitHub red flags.
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mt-8 items-start">
+          <form onSubmit={handleGenerateKit} className="lg:col-span-7 v2-panel p-6 sm:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="v2-eyebrow m-0">Single-Player Free Utility</span>
+              {!user && (
+                <Link
+                  href="/login?redirect=/recruiters"
+                  className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#144A38] hover:underline"
+                >
+                  Recruiter Sign in Required →
+                </Link>
+              )}
+            </div>
+            <h2 className="font-serif text-3xl font-normal tracking-[-0.02em] text-[#141413]">
+              Paste any fresher or SDE-1 JD
+            </h2>
+            <p className="text-sm text-[#5C5A55] leading-relaxed mt-2">
+              Outputs an India 2026 indicative compensation band, JD bloat check, 3 knockout questions, a 60-minute machine coding brief, 3 live defense mutations, and a GitHub checklist.
             </p>
             <label className="v2-label" htmlFor="recruiter-jd">Job Description (min 80 chars)</label>
             <textarea
@@ -283,20 +286,73 @@ export function RecruiterWorkspace() {
               className="v2-field"
               value={jd}
               onChange={(e) => setJd(e.target.value)}
-              placeholder="Paste the full engineering role requirements..."
+              placeholder="Paste the engineering role requirements, stack expectations, and team scope..."
             />
-            <div className="v2-actions">
-              <button type="submit" className="v2-button accent" disabled={!user || busy === "kit"}>
-                {busy === "kit" ? "Designing Anti-AI Hiring Kit..." : "Generate Free Hiring Kit"}
+            <div className="mt-5">
+              <button type="submit" className="v2-button accent w-full" disabled={!user || busy === "kit"}>
+                {busy === "kit"
+                  ? "Designing Anti-AI Hiring Kit..."
+                  : user
+                    ? "Generate Hiring Kit"
+                    : "Sign in above to Generate Hiring Kit"}
               </button>
             </div>
           </form>
 
-          <div className="v2-panel v2-panel-soft">
+          <div className="lg:col-span-5 v2-panel p-6 sm:p-7 bg-[#FFFFFF]">
             {!kitResult ? (
               <div>
-                <h3>Ready for Markdown &amp; PDF export</h3>
-                <p>No fabricated AI-detector % scores. Focused on fast, live code-ownership validation.</p>
+                <div className="flex items-center justify-between gap-2 border-b border-[#E6E3DC] pb-4 mb-5">
+                  <div>
+                    <span className="v2-tag block">Output Preview</span>
+                    <h3 className="mt-1 text-base font-semibold text-[#141413]">
+                      4-Part Hiring Kit (Markdown &amp; PDF)
+                    </h3>
+                  </div>
+                  <span className="v2-pill">Ready</span>
+                </div>
+
+                <div className="divide-y divide-[#E6E3DC]">
+                  <div className="pb-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="v2-tag">01 · CTC Band</span>
+                      <span className="font-mono text-xs tabular-nums text-[#5C5A55]">India 2026 Indicative</span>
+                    </div>
+                    <p className="mt-1.5 text-sm text-[#5C5A55] leading-relaxed mb-0">
+                      Calibrates role scope against domestic fresher engineering tiers and removes copy-pasted JD bloat.
+                    </p>
+                  </div>
+
+                  <div className="py-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="v2-tag">02 · 3 Knockout Questions</span>
+                      <span className="font-mono text-xs tabular-nums text-[#5C5A55]">5-Min Screen</span>
+                    </div>
+                    <p className="mt-1.5 text-sm text-[#5C5A55] leading-relaxed mb-0">
+                      Diagnostic prompts calibrated to isolate hands-on debugging judgment from memorized definitions.
+                    </p>
+                  </div>
+
+                  <div className="py-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="v2-tag">03 · 60-Min Machine Coding Brief</span>
+                      <span className="font-mono text-xs tabular-nums text-[#5C5A55]">+ 3 Mutations</span>
+                    </div>
+                    <p className="mt-1.5 text-sm text-[#5C5A55] leading-relaxed mb-0">
+                      Original stack-matched build task paired with 3 live code-defense follow-ups and a 0–4 panel rubric.
+                    </p>
+                  </div>
+
+                  <div className="pt-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="v2-tag">04 · GitHub Red Flags</span>
+                      <span className="font-mono text-xs tabular-nums text-[#5C5A55]">60s Review</span>
+                    </div>
+                    <p className="mt-1.5 text-sm text-[#5C5A55] leading-relaxed mb-0">
+                      Concrete checks for commit spread, test coverage, and architectural ownership before interviews.
+                    </p>
+                  </div>
+                </div>
               </div>
             ) : (
               <div>

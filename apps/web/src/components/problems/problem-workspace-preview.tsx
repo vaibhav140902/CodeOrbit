@@ -1,10 +1,8 @@
 "use client";
 
 import type { AiAssistMode, BillingSummary, ProblemDetail } from "@codeorbit/schema";
-import { Button } from "@codeorbit/ui";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useTheme } from "next-themes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { companyDirectory, trackItems } from "@/data/hiring-os";
 import { getProblemRuntimeSpec, getProblemTemplate } from "@/lib/problem-runtime";
@@ -95,7 +93,7 @@ const ProblemCodeEditor = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-full items-center justify-center text-sm text-slate-300">
+      <div className="flex h-full items-center justify-center text-sm text-[#5C5A55] bg-[#FFFFFF]">
         Loading Monaco editor...
       </div>
     ),
@@ -122,7 +120,6 @@ export function ProblemWorkspacePreview({
   problemId: string;
 }) {
   const preferTextareaEditor = false;
-  const { resolvedTheme } = useTheme();
   const { loading: authLoading, user } = usePlatformAuth();
   const initialRuntimeSpec = getProblemRuntimeSpec(initialProblem);
 
@@ -162,13 +159,27 @@ export function ProblemWorkspacePreview({
   const [editorReady, setEditorReady] = useState(false);
   const [editorFallback, setEditorFallback] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [leftTab, setLeftTab] = useState<"description" | "hints" | "submissions">("description");
+  const [recentSubmissions, setRecentSubmissions] = useState<
+    Array<{ id: string; problemId: string; problemName: string; status: string; submittedAtIso: string }>
+  >([]);
   const [mobileTab, setMobileTab] = useState<"problem" | "code" | "console">("problem");
   const skipAutosaveRef = useRef(true);
   const hasEditedSinceLoadRef = useRef(false);
   const hasManuallySelectedLanguageRef = useRef(false);
 
-  const editorTheme = resolvedTheme === "light" ? "codeorbit-light" : "codeorbit-dark";
+  const editorTheme = "codeorbit-light";
   const guestMode = !authLoading && !user;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(LOCAL_SUBMISSION_KEY) ?? "[]") as typeof recentSubmissions;
+      setRecentSubmissions(Array.isArray(saved) ? saved.filter((s) => s.problemId === problemId) : []);
+    } catch {
+      setRecentSubmissions([]);
+    }
+  }, [problemId]);
 
   // Load problem details & billing summary
   useEffect(() => {
@@ -656,13 +667,13 @@ export function ProblemWorkspacePreview({
         setFailedAttemptsCount((count) => count + 1);
         toast.error(`Verdict: ${response.status}`, "Submission Failed");
       } else {
-        toast.success("Solution Accepted! Placement readiness score updated.", "Accepted 🎉");
+        toast.success("Solution Accepted! Placement readiness score updated.", "Accepted");
       }
       setMobileTab("console");
 
       setNotice(
         isAccepted
-          ? "🎉 Solution Accepted! Your placement readiness scorecard has been updated."
+          ? "Solution Accepted. Your placement readiness scorecard has been updated."
           : "Submission evaluated. Check test output and review hints to optimize your approach."
       );
 
@@ -688,6 +699,7 @@ export function ProblemWorkspacePreview({
         ].slice(0, 20);
 
         window.localStorage.setItem(LOCAL_SUBMISSION_KEY, JSON.stringify(next));
+        setRecentSubmissions(next.filter((s) => s.problemId === problemId));
       }
 
       // Automatically request Gemini Submission Review
@@ -781,660 +793,636 @@ export function ProblemWorkspacePreview({
   const isSolutionUnlocked = failedAttemptsCount >= 3 || solutionForfeited;
 
   return (
-    <div className="app-shell pb-28 md:pb-8">
-      <div className="mx-auto w-full max-w-[1800px] px-3 pt-4 sm:px-4 sm:pt-6 md:px-6">
-        {/* Top Header Card */}
-        <div className="surface-card mb-4 p-4 sm:mb-5 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <Link href="/practice" className="text-sm font-medium text-[#12634a] hover:underline">
-                ← Back to Practice
-              </Link>
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                <h1 className="text-xl font-bold sm:text-2xl md:text-3xl text-[#142a24]">{problem.problemName}</h1>
-                <span
-                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                    problem.difficulty === "Easy"
-                      ? "border-[#12634a]/30 bg-[#eef4ee] text-[#12634a]"
-                      : problem.difficulty === "Medium"
-                        ? "border-amber-600/30 bg-amber-50 text-amber-800"
-                        : "border-rose-600/30 bg-rose-50 text-rose-800"
-                  }`}
-                >
-                  {problem.difficulty}
-                </span>
-              </div>
-
-              {/* Company Context Tags */}
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-[#59675f]">Tagged patterns:</span>
-                {targetCompanies.map((company) => (
-                  <span
-                    key={company}
-                    className="rounded-md border border-[#dce3dc] bg-[#f4f7f4] px-2.5 py-0.5 text-xs font-medium text-[#142a24]"
-                  >
-                    {company}
-                  </span>
-                ))}
-                <span className="rounded-md border border-[#dce3dc] bg-[#eef4ee] px-2.5 py-0.5 text-xs font-medium text-[#12634a]">
-                  Target cadence: 15–20 mins
-                </span>
-              </div>
-            </div>
-
-            <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-center">
-              <Button
-                variant="secondary"
-                className="text-sm"
-                onClick={() => setFocusMode((current) => !current)}
-              >
-                {focusMode ? "Exit Focus Mode" : "Focus Mode"}
-              </Button>
-              <div className="flex items-center gap-1.5 rounded-lg border border-[#12634a]/25 bg-[#eef4ee] px-2.5 py-1 text-xs font-medium text-[#12634a]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#12634a] animate-pulse" />
-                <span>Timed Session</span>
-                {proctorTelemetry.tabSwitches > 0 && (
-                  <span className="text-amber-700 ml-0.5">({proctorTelemetry.tabSwitches} blurs)</span>
-                )}
-              </div>
-              <div className="rounded-lg border border-[#dce3dc] bg-[#fafbf8] px-3 py-1.5 text-xs text-[#59675f]">
-                {autosaveState === "saving"
-                  ? "Saving draft..."
-                  : autosaveState === "unavailable"
-                    ? "Draft autosave unavailable"
-                    : "Draft autosaved"}
-              </div>
-            </div>
-          </div>
+    <div className="bg-[#FAF9F6] text-[#141413] flex flex-col xl:h-[calc(100vh-56px)] xl:overflow-hidden">
+      {/* Slim 48px IDE Control Bar */}
+      <div className="min-h-[48px] border-b border-[#E6E3DC] bg-[#FFFFFF] px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 py-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <Link
+            href="/practice"
+            className="text-xs font-medium text-[#5C5A55] hover:text-[#141413] transition-colors shrink-0"
+          >
+            ← Practice
+          </Link>
+          <span className="h-4 w-px bg-[#E6E3DC] hidden sm:inline-block" aria-hidden="true" />
+          <h1 className="font-serif text-xl sm:text-2xl font-normal tracking-[-0.02em] text-[#141413] truncate m-0">
+            {problem.problemName}
+          </h1>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums shrink-0 ${
+              problem.difficulty === "Easy"
+                ? "border-[#b7dbd6] bg-[#edf7f6] text-[#0F766E]"
+                : problem.difficulty === "Medium"
+                  ? "border-[#ead0b3] bg-[#fef6ee] text-[#B45309]"
+                  : "border-[#fecaca] bg-[#fef2f2] text-[#B91C1C]"
+            }`}
+          >
+            {problem.difficulty}
+          </span>
+          <span className="hidden md:inline-flex items-center gap-1.5 font-mono text-[11px] text-[#8A8780] tabular-nums">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0F766E]" />
+            {autosaveState === "saving"
+              ? "Saving..."
+              : autosaveState === "unavailable"
+                ? "Autosave off"
+                : "Autosaved"}
+            {proctorTelemetry.tabSwitches > 0 && ` · ${proctorTelemetry.tabSwitches} blurs`}
+          </span>
         </div>
 
-        {premiumLocked && (
-          <div className="surface-card mb-4 border border-amber-500/30 bg-amber-50 p-4 text-sm text-amber-900">
-            This {problem.difficulty.toLowerCase()} problem is part of Pro Sprint access.
-            <Link href="/pricing" className="ml-2 font-semibold underline">
-              View Passes
-            </Link>
-          </div>
-        )}
-
-        {notice && (
-          <div className="surface-card mb-4 border border-[#12634a]/30 bg-[#eef4ee] p-3 text-sm text-[#142a24]">
-            {notice}
-          </div>
-        )}
-
-        {/* Mobile / Compact 3-Tab Segment Control (Hidden on XL screens) */}
-        <div className="mb-4 flex items-center gap-1 rounded-xl border border-[#dce3dc] bg-white p-1 xl:hidden shadow-xs sticky top-16 z-20">
-          <button
-            type="button"
-            onClick={() => setMobileTab("problem")}
-            className={`flex-1 rounded-lg py-2.5 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-              mobileTab === "problem"
-                ? "bg-[#eaf3ed] text-[#12634a] border border-[#12634a]/40 shadow-xs"
-                : "text-[#53635a] hover:text-[#142a24]"
-            }`}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            aria-label="Select programming language"
+            value={selectedLanguage}
+            onChange={(event) => {
+              hasManuallySelectedLanguageRef.current = true;
+              setSelectedLanguage(event.target.value);
+            }}
+            className="h-8 rounded-lg border border-[#E6E3DC] bg-[#FAF9F6] px-2.5 text-xs font-medium text-[#141413] focus:border-[#144A38] focus:outline-none"
           >
-            <span>Problem &amp; Hints</span>
-          </button>
+            {languageOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+
           <button
             type="button"
             onClick={() => {
-              setMobileTab("code");
-              setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
+              hasManuallySelectedLanguageRef.current = true;
+              updateCode(getTemplateForLanguage(problem, selectedLanguage));
             }}
-            className={`flex-1 rounded-lg py-2.5 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-              mobileTab === "code"
-                ? "bg-[#eaf3ed] text-[#12634a] border border-[#12634a]/40 shadow-xs"
-                : "text-[#53635a] hover:text-[#142a24]"
-            }`}
+            className="h-8 rounded-lg border border-[#E6E3DC] bg-[#FFFFFF] px-2.5 text-xs font-medium text-[#5C5A55] hover:bg-[#F4F2EC] hover:text-[#141413] transition-colors"
           >
-            <span>Code Editor</span>
-            <span className={`text-[10px] font-mono ${mobileTab === "code" ? "text-[#12634a]" : "text-[#59675f]"}`}>
-              ({code.split("\n").length}L)
-            </span>
+            Reset
           </button>
+
           <button
             type="button"
-            onClick={() => {
-              setMobileTab("console");
-              setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
-            }}
-            className={`flex-1 rounded-lg py-2.5 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-              mobileTab === "console"
-                ? "bg-[#eaf3ed] text-[#12634a] border border-[#12634a]/40 shadow-xs"
-                : "text-[#53635a] hover:text-[#142a24]"
-            }`}
+            onClick={() => setFocusMode((current) => !current)}
+            className="hidden sm:inline-flex items-center h-8 rounded-lg border border-[#E6E3DC] bg-[#FFFFFF] px-2.5 text-xs font-medium text-[#5C5A55] hover:bg-[#F4F2EC] hover:text-[#141413] transition-colors"
           >
-            <span>Console</span>
-            {executionResult && (
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  executionResult.passed ? "bg-emerald-500" : "bg-rose-500"
-                }`}
-              />
+            {focusMode ? "Exit Focus" : "Focus"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRun()}
+            disabled={running}
+            className="h-8 rounded-lg border border-[#E6E3DC] bg-[#FFFFFF] px-3 text-xs font-medium text-[#141413] hover:bg-[#F4F2EC] hover:border-[#CFCBC2] disabled:opacity-50 transition-colors"
+          >
+            {running ? "Running..." : "Run"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSubmit()}
+            disabled={submitting}
+            className="h-8 rounded-lg bg-[#144A38] px-3.5 text-xs font-medium text-[#FFFFFF] hover:bg-[#0F382A] disabled:opacity-50 transition-colors"
+          >
+            {submitting ? "Evaluating..." : "Submit"}
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="border-b border-[#E6E3DC] bg-[#F4F2EC] px-4 sm:px-6 py-2 text-xs text-[#141413] shrink-0">
+          {notice}
+        </div>
+      )}
+
+      {premiumLocked && (
+        <div className="border-b border-[#ead0b3] bg-[#fef6ee] px-4 sm:px-6 py-2 text-xs text-[#B45309] shrink-0">
+          Pro access details available on{" "}
+          <Link href="/pricing" className="underline font-medium">
+            Passes
+          </Link>
+          .
+        </div>
+      )}
+
+      {/* Mobile Segment Switcher */}
+      <div className="xl:hidden border-b border-[#E6E3DC] bg-[#FFFFFF] px-4 py-2 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setMobileTab("problem")}
+          className={`flex-1 rounded-lg py-2 text-xs font-medium transition-colors ${
+            mobileTab === "problem"
+              ? "bg-[#144A38] text-[#FFFFFF]"
+              : "bg-[#F4F2EC] text-[#5C5A55] hover:text-[#141413]"
+          }`}
+        >
+          Description
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMobileTab("code");
+            setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
+          }}
+          className={`flex-1 rounded-lg py-2 text-xs font-medium transition-colors ${
+            mobileTab === "code"
+              ? "bg-[#144A38] text-[#FFFFFF]"
+              : "bg-[#F4F2EC] text-[#5C5A55] hover:text-[#141413]"
+          }`}
+        >
+          Code ({code.split("\n").length}L)
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMobileTab("console");
+            setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
+          }}
+          className={`flex-1 rounded-lg py-2 text-xs font-medium transition-colors flex items-center justify-center gap-1.5 ${
+            mobileTab === "console"
+              ? "bg-[#144A38] text-[#FFFFFF]"
+              : "bg-[#F4F2EC] text-[#5C5A55] hover:text-[#141413]"
+          }`}
+        >
+          <span>Console</span>
+          {executionResult && (
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                executionResult.passed ? "bg-[#0F766E]" : "bg-[#B91C1C]"
+              }`}
+            />
+          )}
+        </button>
+      </div>
+
+      {/* Main 2-Column Split Pane (Zero double-scrollbars on desktop) */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4 p-4 sm:px-6 overflow-visible xl:overflow-hidden">
+        {/* Left Pane: Description, Hints & Submissions */}
+        <aside
+          className={`${focusMode ? "hidden" : ""} ${
+            mobileTab !== "problem" ? "hidden xl:flex" : "flex"
+          } flex-col min-h-0 xl:col-span-5 rounded-2xl border border-[#E6E3DC] bg-[#FFFFFF] shadow-[0_2px_12px_-4px_rgba(20,20,18,0.06)] overflow-hidden`}
+        >
+          <div className="flex items-center gap-6 border-b border-[#E6E3DC] px-5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLeftTab("description")}
+              className={`py-3 text-xs font-medium border-b-2 -mb-px transition-colors ${
+                leftTab === "description"
+                  ? "border-[#144A38] text-[#141413]"
+                  : "border-transparent text-[#5C5A55] hover:text-[#141413]"
+              }`}
+            >
+              Description
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab("hints")}
+              className={`py-3 text-xs font-medium border-b-2 -mb-px transition-colors ${
+                leftTab === "hints"
+                  ? "border-[#144A38] text-[#141413]"
+                  : "border-transparent text-[#5C5A55] hover:text-[#141413]"
+              }`}
+            >
+              Hints
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab("submissions")}
+              className={`py-3 text-xs font-medium border-b-2 -mb-px transition-colors font-mono tabular-nums ${
+                leftTab === "submissions"
+                  ? "border-[#144A38] text-[#141413]"
+                  : "border-transparent text-[#5C5A55] hover:text-[#141413]"
+              }`}
+            >
+              Submissions ({recentSubmissions.length})
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-5 space-y-6">
+            {leftTab === "description" && (
+              <>
+                <section>
+                  <div className="flex flex-wrap items-center gap-2 mb-3">
+                    {targetCompanies.map((company) => (
+                      <span
+                        key={company}
+                        className="rounded-full border border-[#E6E3DC] bg-[#F4F2EC] px-2.5 py-0.5 font-mono text-[11px] text-[#5C5A55]"
+                      >
+                        {company}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="whitespace-pre-line text-[14px] leading-[1.65] text-[#141413]">
+                    {problem.description}
+                  </p>
+                </section>
+
+                <section className="border-t border-[#E6E3DC] pt-5 space-y-3">
+                  <h3 className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#5C5A55]">
+                    Examples
+                  </h3>
+                  {problem.examples.map((entry, index) => (
+                    <div
+                      key={`${problem.id}-example-${index}`}
+                      className="rounded-md border border-[#E6E3DC] bg-[#F4F2EC] p-3.5 text-xs space-y-2"
+                    >
+                      <p className="font-semibold text-[#141413]">Example {index + 1}</p>
+                      <div>
+                        <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8A8780] block">
+                          Input
+                        </span>
+                        <pre className="mt-1 overflow-auto whitespace-pre-wrap font-mono text-[#141413]">
+                          {entry.input}
+                        </pre>
+                      </div>
+                      <div>
+                        <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8A8780] block">
+                          Output
+                        </span>
+                        <pre className="mt-1 overflow-auto whitespace-pre-wrap font-mono text-[#0F766E]">
+                          {entry.output}
+                        </pre>
+                      </div>
+                      {entry.explanation && <p className="text-[#5C5A55] leading-relaxed">{entry.explanation}</p>}
+                    </div>
+                  ))}
+                </section>
+
+                <section className="border-t border-[#E6E3DC] pt-5">
+                  <h3 className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#5C5A55] mb-2">
+                    Constraints
+                  </h3>
+                  <ul className="list-disc space-y-1 pl-5 text-xs leading-6 text-[#5C5A55] font-mono">
+                    {problem.constraints.map((entry) => (
+                      <li key={`${problem.id}-${entry}`}>{entry}</li>
+                    ))}
+                  </ul>
+                </section>
+              </>
             )}
-          </button>
-        </div>
 
-        {/* Workspace Split Layout */}
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 items-start">
-          {/* Left Split: Problem Details & Progressive Socratic AI Hints (Independent Scroll) */}
-          <aside
-            className={`${focusMode ? "hidden" : ""} ${
-              mobileTab !== "problem" ? "hidden xl:block" : "block"
-            } space-y-4 xl:col-span-5 xl:max-h-[calc(100vh-120px)] xl:overflow-y-auto xl:sticky xl:top-20 pr-1.5 custom-scrollbar`}
-          >
-            {/* Problem Statement */}
-            <section className="surface-card p-4 sm:p-5">
-              <h2 className="mb-3 text-base font-semibold text-[#142a24]">Problem Description</h2>
-              <p className="whitespace-pre-line text-sm leading-6 text-[#53635a]">{problem.description}</p>
-            </section>
-
-            {/* Examples */}
-            <section className="surface-card p-4 sm:p-5">
-              <h3 className="mb-3 text-xs font-semibold text-[#12634a] uppercase tracking-wider">Examples</h3>
-              <div className="space-y-3">
-                {problem.examples.map((entry, index) => (
-                  <div
-                    key={`${problem.id}-example-${index}`}
-                    className="rounded-xl border border-[#dce3dc] bg-[#fafbf8] p-3 text-xs leading-5 text-[#142a24]"
-                  >
-                    <p className="font-bold text-[#142a24]">Example {index + 1}</p>
-                    <p className="mt-1.5 font-semibold uppercase tracking-wider text-[11px] text-[#59675f]">Input</p>
-                    <pre className="mt-1 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#f4f7f4] p-2 font-mono text-[#142a24]">
-                      {entry.input}
-                    </pre>
-                    <p className="mt-2 font-semibold uppercase tracking-wider text-[11px] text-[#59675f]">Output</p>
-                    <pre className="mt-1 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#f4f7f4] p-2 font-mono text-[#12634a]">
-                      {entry.output}
-                    </pre>
-                    {entry.explanation && <p className="mt-2 text-[#53635a]">{entry.explanation}</p>}
+            {leftTab === "hints" && (
+              <section className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#141413]">Socratic Progressive Hints</h3>
+                    <p className="text-xs text-[#5C5A55]">Nudges unlock progressively without spoiling full code.</p>
                   </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Constraints */}
-            <section className="surface-card p-4 sm:p-5">
-              <h3 className="mb-2 text-xs font-semibold text-[#12634a] uppercase tracking-wider">Constraints</h3>
-              <ul className="list-disc space-y-1 pl-5 text-xs leading-6 text-[#53635a]">
-                {problem.constraints.map((entry) => (
-                  <li key={`${problem.id}-${entry}`}>{entry}</li>
-                ))}
-              </ul>
-            </section>
-
-            {/* Socratic Progressive AI Hint Drawer */}
-            <section className="surface-card p-4 sm:p-5">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-semibold text-[#142a24]">Socratic AI Hint Drawer</h3>
-                  <p className="text-xs text-[#59675f]">Progressive hints prevent spoilers while building pattern intuition.</p>
+                  <span className="v2-pill">{assistMode.replace("_", " ")}</span>
                 </div>
-                <span className="rounded-full border border-[#dce3dc] bg-[#eef4ee] px-2.5 py-0.5 text-[11px] font-semibold text-[#12634a] uppercase">
-                  {assistMode.replace("_", " ")}
-                </span>
-              </div>
 
-              {/* 3-Tier Stepper Controls */}
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleProgressiveAssist("hint_1", 1)}
-                  disabled={assistLoading}
-                  className={`rounded-lg border p-2 text-left text-xs transition-all ${
-                    activeHintLevel === 1
-                      ? "border-[#12634a] bg-[#eef4ee] text-[#142a24] font-semibold"
-                      : "border-[#dce3dc] bg-[#fafbf8] text-[#53635a] hover:border-[#12634a]/50 hover:text-[#142a24]"
-                  }`}
-                >
-                  <div className="font-bold">Level 1</div>
-                  <div className="text-[10px] text-[#59675f]">Mental Model</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void handleProgressiveAssist("hint_2", 2)}
-                  disabled={assistLoading}
-                  className={`rounded-lg border p-2 text-left text-xs transition-all ${
-                    activeHintLevel === 2
-                      ? "border-[#12634a] bg-[#eef4ee] text-[#142a24] font-semibold"
-                      : "border-[#dce3dc] bg-[#fafbf8] text-[#53635a] hover:border-[#12634a]/50 hover:text-[#142a24]"
-                  }`}
-                >
-                  <div className="font-bold">Level 2</div>
-                  <div className="text-[10px] text-[#59675f]">Data Structure</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void handleProgressiveAssist("hint_3", 3)}
-                  disabled={assistLoading}
-                  className={`rounded-lg border p-2 text-left text-xs transition-all ${
-                    activeHintLevel === 3
-                      ? "border-[#12634a] bg-[#eef4ee] text-[#142a24] font-semibold"
-                      : "border-[#dce3dc] bg-[#fafbf8] text-[#53635a] hover:border-[#12634a]/50 hover:text-[#142a24]"
-                  }`}
-                >
-                  <div className="font-bold">Level 3</div>
-                  <div className="text-[10px] text-[#59675f]">Pseudocode</div>
-                </button>
-              </div>
-
-              {/* Extra Tools: ELI5 and Guarded Solver */}
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button
-                  variant="ghost"
-                  className="text-xs"
-                  onClick={() => void handleProgressiveAssist("eli5")}
-                  disabled={assistLoading}
-                >
-                  Explain Like I&apos;m 5
-                </Button>
-
-                {isSolutionUnlocked ? (
-                  <Button
-                    variant="secondary"
-                    className="text-xs"
-                    onClick={() => void handleProgressiveAssist("solver")}
-                    disabled={assistLoading}
-                  >
-                    View Full Solution
-                  </Button>
-                ) : confirmForfeitPrompt ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-rose-700">Forfeit score?</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSolutionForfeited(true);
-                        setConfirmForfeitPrompt(false);
-                        void handleProgressiveAssist("solver");
-                      }}
-                      className="rounded bg-rose-600 px-2 py-0.5 text-xs font-semibold text-white hover:bg-rose-500"
-                    >
-                      Yes, reveal
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmForfeitPrompt(false)}
-                      className="text-xs text-[#59675f] hover:underline"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={() => setConfirmForfeitPrompt(true)}
-                    className="text-xs text-[#59675f] hover:text-[#142a24] underline"
+                    onClick={() => void handleProgressiveAssist("hint_1", 1)}
+                    disabled={assistLoading}
+                    className={`rounded-lg border p-2.5 text-left text-xs transition-colors ${
+                      activeHintLevel === 1
+                        ? "border-[#144A38] bg-[#edf3f0] text-[#141413] font-medium"
+                        : "border-[#E6E3DC] bg-[#FAF9F6] text-[#5C5A55] hover:border-[#CFCBC2]"
+                    }`}
                   >
-                    Solution locked ({failedAttemptsCount}/3 attempts). Forfeit to view?
+                    <div className="font-semibold">Level 1</div>
+                    <div className="text-[11px] text-[#8A8780]">Mental Model</div>
                   </button>
-                )}
-              </div>
 
-              {/* Hint Content Output */}
-              <div className="mt-4 rounded-xl border border-[#dce3dc] bg-[#fafbf8] p-3.5">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#12634a]">{assistTitle}</p>
-                  {assistLoading && <span className="text-xs text-[#59675f] animate-pulse">Consulting AI coach...</span>}
-                </div>
-                <div className="mt-2.5 whitespace-pre-line text-sm leading-6 text-[#142a24]">
-                  {assistOutput}
-                </div>
-              </div>
-
-              {/* Mobile CTA: Fast-Switch to Code Editor */}
-              <div className="xl:hidden pt-3">
-                <button
-                  type="button"
-                  onClick={() => setMobileTab("code")}
-                  className="v2-button w-full"
-                >
-                  <span>Open Code Editor &amp; Solve ({selectedLanguageLabel}) →</span>
-                </button>
-              </div>
-            </section>
-          </aside>
-
-          {/* Right Split: Monaco Editor & Interactive Testcase Console */}
-          <section
-            className={`space-y-4 ${focusMode ? "xl:col-span-12" : "xl:col-span-7"} ${
-              mobileTab === "problem" ? "hidden xl:block" : "block"
-            }`}
-          >
-            {/* Editor Container */}
-            <div className={`surface-card p-4 ${mobileTab === "console" ? "hidden xl:block" : "block"}`}>
-              <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                  <select
-                    value={selectedLanguage}
-                    onChange={(event) => {
-                      hasManuallySelectedLanguageRef.current = true;
-                      setSelectedLanguage(event.target.value);
-                    }}
-                    className="field-select text-sm font-medium"
+                  <button
+                    type="button"
+                    onClick={() => void handleProgressiveAssist("hint_2", 2)}
+                    disabled={assistLoading}
+                    className={`rounded-lg border p-2.5 text-left text-xs transition-colors ${
+                      activeHintLevel === 2
+                        ? "border-[#144A38] bg-[#edf3f0] text-[#141413] font-medium"
+                        : "border-[#E6E3DC] bg-[#FAF9F6] text-[#5C5A55] hover:border-[#CFCBC2]"
+                    }`}
                   >
-                    {languageOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    variant="ghost"
-                    className="text-xs"
-                    onClick={() => {
-                      hasManuallySelectedLanguageRef.current = true;
-                      updateCode(getTemplateForLanguage(problem, selectedLanguage));
-                    }}
+                    <div className="font-semibold">Level 2</div>
+                    <div className="text-[11px] text-[#8A8780]">Data Structure</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleProgressiveAssist("hint_3", 3)}
+                    disabled={assistLoading}
+                    className={`rounded-lg border p-2.5 text-left text-xs transition-colors ${
+                      activeHintLevel === 3
+                        ? "border-[#144A38] bg-[#edf3f0] text-[#141413] font-medium"
+                        : "border-[#E6E3DC] bg-[#FAF9F6] text-[#5C5A55] hover:border-[#CFCBC2]"
+                    }`}
                   >
-                    Reset Template
-                  </Button>
+                    <div className="font-semibold">Level 3</div>
+                    <div className="text-[11px] text-[#8A8780]">Pseudocode</div>
+                  </button>
                 </div>
 
-                {/* Keybinding Buttons */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    className="text-sm font-medium"
-                    onClick={() => void handleRun()}
-                    disabled={running}
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleProgressiveAssist("eli5")}
+                    disabled={assistLoading}
+                    className="h-8 rounded-lg border border-[#E6E3DC] bg-[#FAF9F6] px-3 text-xs font-medium text-[#141413] hover:bg-[#F4F2EC] transition-colors"
                   >
-                    {running ? "Running..." : "Run (Cmd + Enter)"}
-                  </Button>
-                  <Button
-                    variant="primary"
-                    className="text-sm font-medium"
-                    onClick={() => void handleSubmit()}
-                    disabled={submitting}
-                  >
-                    {submitting ? "Evaluating..." : "Submit (Cmd + ')"}
-                  </Button>
-                </div>
-              </div>
+                    Explain Like I&apos;m 5
+                  </button>
 
-              {/* Language Mismatch Safeguard Banner (Desktop & Mobile) */}
-              {hasLanguageMismatch && detectedLanguage && (
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-900">
-                  <div className="flex items-center gap-2">
-                    <span>
-                      Your code appears to be{" "}
-                      <strong className="text-amber-950">
-                        {languageOptions.find((o) => o.value === detectedLanguage)?.label ?? detectedLanguage}
-                      </strong>
-                      , but the editor is configured for{" "}
-                      <strong className="text-amber-950">{selectedLanguageLabel}</strong>.
-                    </span>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    className="text-xs font-semibold"
-                    onClick={() => {
-                      hasManuallySelectedLanguageRef.current = true;
-                      setSelectedLanguage(detectedLanguage);
-                      toast.success(
-                        `Switched editor runner to ${languageOptions.find((o) => o.value === detectedLanguage)?.label}`,
-                        "Language Updated"
-                      );
-                    }}
-                  >
-                    Switch to {languageOptions.find((o) => o.value === detectedLanguage)?.label ?? detectedLanguage} →
-                  </Button>
-                </div>
-              )}
-
-              {/* Monaco Editor Surface */}
-              <div className="overflow-hidden rounded-xl border border-[#dce3dc] bg-[#0d1412]">
-                <div className="flex items-center justify-between border-b border-[#1f312b] bg-[#142a24] px-4 py-2 text-xs text-[#dce3dc]">
-                  <span className="font-mono">{selectedLanguageLabel} Production Sandbox</span>
-                  <div className="flex items-center gap-4">
-                    <span className="text-[#c8d4ca] hidden sm:inline">Shortcuts: Cmd+Enter (Run) · Cmd+&apos; (Submit)</span>
-                    <span className="font-mono text-[#dce3dc]">{code.split("\n").length} lines</span>
-                  </div>
-                </div>
-                <div className="h-[480px] sm:h-[540px] xl:h-[calc(100vh-320px)] min-h-[460px]">
-                  {preferTextareaEditor || (editorFallback && !editorReady) ? (
-                    <textarea
-                      value={code}
-                      onChange={(event) => updateCode(event.target.value)}
-                      className="h-full w-full resize-none bg-[#0d1412] p-4 font-mono text-sm text-[#f3f6f4] outline-none"
-                      spellCheck={false}
-                    />
+                  {isSolutionUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleProgressiveAssist("solver")}
+                      disabled={assistLoading}
+                      className="h-8 rounded-lg border border-[#144A38] bg-[#edf3f0] px-3 text-xs font-medium text-[#144A38] transition-colors"
+                    >
+                      View Full Solution
+                    </button>
+                  ) : confirmForfeitPrompt ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[#B91C1C]">Forfeit score?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSolutionForfeited(true);
+                          setConfirmForfeitPrompt(false);
+                          void handleProgressiveAssist("solver");
+                        }}
+                        className="rounded-md bg-[#B91C1C] px-2.5 py-1 text-xs font-medium text-[#FFFFFF]"
+                      >
+                        Confirm reveal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmForfeitPrompt(false)}
+                        className="text-xs text-[#5C5A55] hover:underline"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   ) : (
-                    <ProblemCodeEditor
-                      code={code}
-                      language={selectedLanguage}
-                      theme={editorTheme}
-                      onReady={() => {
-                        setEditorReady(true);
-                        setEditorFallback(false);
-                      }}
-                      onChange={updateCode}
-                      onRun={() => void handleRun()}
-                      onSubmit={() => void handleSubmit()}
-                    />
+                    <button
+                      type="button"
+                      onClick={() => setConfirmForfeitPrompt(true)}
+                      className="text-xs text-[#5C5A55] hover:text-[#141413] underline"
+                    >
+                      Solution locked ({failedAttemptsCount}/3 attempts). Reveal anyway?
+                    </button>
                   )}
                 </div>
+
+                <div className="rounded-xl border border-[#E6E3DC] bg-[#F4F2EC] p-4">
+                  <div className="flex items-center justify-between">
+                    <p className="v2-tag">{assistTitle}</p>
+                    {assistLoading && <span className="text-xs text-[#5C5A55]">Thinking...</span>}
+                  </div>
+                  <div className="mt-2 whitespace-pre-line text-[14px] leading-[1.6] text-[#141413]">
+                    {assistOutput}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {leftTab === "submissions" && (
+              <section className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#141413]">Local Submission History</h3>
+                {recentSubmissions.length === 0 ? (
+                  <p className="text-sm text-[#5C5A55]">
+                    No verified submissions recorded on this browser yet. Submit when ready to evaluate against hidden tests.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[#E6E3DC]">
+                    {recentSubmissions.map((sub) => (
+                      <li key={sub.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                        <div>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
+                              sub.status === "Accepted"
+                                ? "border-[#b7dbd6] bg-[#edf7f6] text-[#0F766E]"
+                                : "border-[#fecaca] bg-[#fef2f2] text-[#B91C1C]"
+                            }`}
+                          >
+                            {sub.status}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[#8A8780] tabular-nums">
+                          {new Date(sub.submittedAtIso).toLocaleTimeString("en-IN")}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </div>
+        </aside>
+
+        {/* Right Pane: Top 65% Monaco Editor + Bottom 35% Testcase & Console */}
+        <section
+          className={`${focusMode ? "xl:col-span-12" : "xl:col-span-7"} ${
+            mobileTab === "problem" ? "hidden xl:flex" : "flex"
+          } flex-col min-h-0 gap-4`}
+        >
+          {/* Language Mismatch Warning */}
+          {hasLanguageMismatch && detectedLanguage && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#ead0b3] bg-[#fef6ee] px-4 py-2 text-xs text-[#B45309] shrink-0">
+              <span>
+                Code looks like{" "}
+                <strong>{languageOptions.find((o) => o.value === detectedLanguage)?.label ?? detectedLanguage}</strong>,
+                editor set to <strong>{selectedLanguageLabel}</strong>.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  hasManuallySelectedLanguageRef.current = true;
+                  setSelectedLanguage(detectedLanguage);
+                }}
+                className="rounded-md border border-[#ead0b3] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#141413] hover:bg-[#F4F2EC]"
+              >
+                Switch to {languageOptions.find((o) => o.value === detectedLanguage)?.label ?? detectedLanguage}
+              </button>
+            </div>
+          )}
+
+          {/* Top 65%: Monaco Code Editor */}
+          <div
+            className={`${
+              mobileTab === "console" ? "hidden xl:flex" : "flex"
+            } flex-col min-h-[380px] xl:min-h-0 xl:flex-[65] rounded-2xl border border-[#E6E3DC] bg-[#FFFFFF] shadow-[0_2px_12px_-4px_rgba(20,20,18,0.06)] overflow-hidden`}
+          >
+            <div className="flex items-center justify-between border-b border-[#E6E3DC] bg-[#F4F2EC] px-4 py-2 text-xs text-[#5C5A55] shrink-0">
+              <span className="font-mono">{selectedLanguageLabel}</span>
+              <div className="flex items-center gap-4 font-mono tabular-nums">
+                <span className="hidden sm:inline text-[#8A8780]">Cmd+Enter Run · Cmd+&apos; Submit</span>
+                <span>{code.split("\n").length} lines</span>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0">
+              {preferTextareaEditor || (editorFallback && !editorReady) ? (
+                <textarea
+                  value={code}
+                  onChange={(event) => updateCode(event.target.value)}
+                  className="h-full w-full resize-none bg-[#FFFFFF] p-4 font-mono text-sm text-[#141413] outline-none"
+                  spellCheck={false}
+                />
+              ) : (
+                <ProblemCodeEditor
+                  code={code}
+                  language={selectedLanguage}
+                  theme={editorTheme}
+                  onReady={() => {
+                    setEditorReady(true);
+                    setEditorFallback(false);
+                  }}
+                  onChange={updateCode}
+                  onRun={() => void handleRun()}
+                  onSubmit={() => void handleSubmit()}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Bottom 35%: Testcases & Output */}
+          <div
+            className={`${
+              mobileTab === "code" ? "hidden xl:grid" : "grid"
+            } grid-cols-1 lg:grid-cols-2 gap-4 xl:flex-[35] min-h-0`}
+          >
+            <div className="rounded-2xl border border-[#E6E3DC] bg-[#FFFFFF] p-4 shadow-[0_2px_12px_-4px_rgba(20,20,18,0.06)] flex flex-col min-h-0 overflow-y-auto">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.06em] font-mono text-[#5C5A55]">
+                  Testcases
+                </h3>
+                <div className="flex items-center gap-1">
+                  {(["case-1", "case-2", "case-3", "custom"] as const).map((tabId, i) => (
+                    <button
+                      key={tabId}
+                      type="button"
+                      onClick={() => handleSelectCaseTab(tabId)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                        activeTestCaseTab === tabId
+                          ? "bg-[#144A38] text-[#FFFFFF]"
+                          : "bg-[#F4F2EC] text-[#5C5A55] hover:text-[#141413]"
+                      }`}
+                    >
+                      {i < 3 ? `Case ${i + 1}` : "Custom"}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Mobile Quick-Jump between Editor and Console */}
-              <div className="flex items-center justify-between xl:hidden pt-3 border-t border-[#dce3dc] mt-3">
-                <button
-                  type="button"
-                  onClick={() => setMobileTab("problem")}
-                  className="text-xs font-semibold text-[#53635a] hover:text-[#142a24] underline"
-                >
-                  ← Problem Description
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileTab("console")}
-                  className="text-xs font-bold text-[#12634a] hover:underline"
-                >
-                  View Testcases &amp; Output →
-                </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1 min-h-0">
+                <div className="flex flex-col min-h-0">
+                  <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.08em] text-[#8A8780]">
+                    Input
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={customInput}
+                    onChange={(event) => updateCustomInput(event.target.value)}
+                    className="field-textarea flex-1 p-2 font-mono text-xs resize-none"
+                  />
+                </div>
+                <div className="flex flex-col min-h-0">
+                  <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.08em] text-[#8A8780]">
+                    Expected
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={expectedOutput}
+                    onChange={(event) => updateExpectedOutput(event.target.value)}
+                    className="field-textarea flex-1 p-2 font-mono text-xs resize-none"
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Interactive Testcase & Execution Console Tabs */}
-            <div className={`grid grid-cols-1 gap-4 lg:grid-cols-2 ${mobileTab === "code" ? "hidden xl:grid" : "grid"}`}>
-              {/* Testcase Console */}
-              <div className="surface-card p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-[#142a24]">Test Cases</h3>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCaseTab("case-1")}
-                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        activeTestCaseTab === "case-1"
-                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
-                          : "text-[#59675f] hover:text-[#142a24]"
+            <div className="rounded-2xl border border-[#E6E3DC] bg-[#FFFFFF] p-4 shadow-[0_2px_12px_-4px_rgba(20,20,18,0.06)] flex flex-col min-h-0 overflow-y-auto">
+              <div className="mb-2.5 flex items-center justify-between gap-2 shrink-0">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.06em] font-mono text-[#5C5A55]">
+                  Execution Output
+                </h3>
+                <div className="flex items-center gap-2">
+                  {executionResult && (
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                        executionResult.status === "Accepted"
+                          ? "border-[#b7dbd6] bg-[#edf7f6] text-[#0F766E]"
+                          : executionResult.status === "Wrong Answer"
+                            ? "border-[#fecaca] bg-[#fef2f2] text-[#B91C1C]"
+                            : "border-[#ead0b3] bg-[#fef6ee] text-[#B45309]"
                       }`}
                     >
-                      Case 1
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCaseTab("case-2")}
-                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        activeTestCaseTab === "case-2"
-                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
-                          : "text-[#59675f] hover:text-[#142a24]"
-                      }`}
-                    >
-                      Case 2
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCaseTab("case-3")}
-                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        activeTestCaseTab === "case-3"
-                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
-                          : "text-[#59675f] hover:text-[#142a24]"
-                      }`}
-                    >
-                      Case 3
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCaseTab("custom")}
-                      className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        activeTestCaseTab === "custom"
-                          ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
-                          : "text-[#59675f] hover:text-[#142a24]"
-                      }`}
-                    >
-                      Custom
-                    </button>
-                  </div>
+                      {executionResult.status}
+                    </span>
+                  )}
+                  <span className="rounded-md border border-[#E6E3DC] bg-[#F4F2EC] px-2 py-0.5 font-mono text-[11px] text-[#5C5A55] tabular-nums">
+                    {consoleStatus}
+                  </span>
                 </div>
-
-                <label className="mb-1 block text-[11px] uppercase tracking-wider font-semibold text-[#59675f]">
-                  Standard Input (stdin)
-                </label>
-                <textarea
-                  rows={4}
-                  value={customInput}
-                  onChange={(event) => updateCustomInput(event.target.value)}
-                  className="field-textarea mb-3 font-mono text-xs"
-                />
-
-                <label className="mb-1 block text-[11px] uppercase tracking-wider font-semibold text-[#59675f]">
-                  Expected Output
-                </label>
-                <textarea
-                  rows={3}
-                  value={expectedOutput}
-                  onChange={(event) => updateExpectedOutput(event.target.value)}
-                  className="field-textarea font-mono text-xs"
-                />
               </div>
 
-              {/* Execution Output & Diff View */}
-              <div className="surface-card p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-[#142a24]">Execution Output</h3>
-                  <div className="flex items-center gap-2">
-                    {executionResult && (
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                          executionResult.status === "Accepted"
-                            ? "bg-[#eef4ee] text-[#12634a] border border-[#12634a]/30"
-                            : executionResult.status === "Wrong Answer"
-                              ? "bg-rose-50 text-rose-700 border border-rose-300"
-                              : "bg-amber-50 text-amber-800 border border-amber-300"
-                        }`}
-                      >
-                        {executionResult.status}
-                      </span>
-                    )}
-                    <span className="rounded border border-[#dce3dc] bg-[#f4f7f4] px-2 py-0.5 text-xs text-[#142a24] font-mono">
-                      {consoleStatus}
+              {executionResult ? (
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between font-mono text-[11px] text-[#5C5A55] border-b border-[#E6E3DC] pb-1.5 tabular-nums">
+                    <span>
+                      Runtime:{" "}
+                      {executionResult.timeSeconds ? `${Math.round(parseFloat(executionResult.timeSeconds) * 1000)}ms` : "--"}
                     </span>
+                    <span>Memory: {executionResult.memoryKb ? `${executionResult.memoryKb} KB` : "--"}</span>
+                    <span>{executionResult.judgeStatus}</span>
                   </div>
-                </div>
 
-                {executionResult ? (
-                  <div className="space-y-3">
-                    {/* Metrics Bar */}
-                    <div className="flex items-center justify-between text-xs text-[#59675f] font-mono border-b border-[#dce3dc] pb-2">
-                      <span>Runtime: {executionResult.timeSeconds ? `${Math.round(parseFloat(executionResult.timeSeconds) * 1000)}ms` : "--"}</span>
-                      <span>Memory: {executionResult.memoryKb ? `${executionResult.memoryKb} KB` : "--"}</span>
-                      <span>Judge: {executionResult.judgeStatus}</span>
-                    </div>
-
-                    {/* Diff Output */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
-                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#59675f]">Your Output</p>
-                      <pre className="max-h-24 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#fafbf8] p-2 font-mono text-xs text-[#142a24]">
+                      <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8A8780] block mb-1">
+                        Stdout
+                      </span>
+                      <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded-md border border-[#E6E3DC] bg-[#FAF9F6] p-2 font-mono text-xs text-[#141413]">
                         {executionResult.stdout === null
-                          ? "(no stdout recorded)"
-                          : executionResult.stdout || "(empty output)"}
+                          ? "(hidden)"
+                          : executionResult.stdout || "(empty)"}
                       </pre>
                     </div>
-
                     {executionResult.expectedOutput !== null && (
                       <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#59675f]">Expected Output</p>
-                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#eef4ee] p-2 font-mono text-xs text-[#12634a]">
-                          {executionResult.expectedOutput || "(empty output)"}
+                        <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8A8780] block mb-1">
+                          Expected
+                        </span>
+                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded-md border border-[#b7dbd6] bg-[#edf7f6] p-2 font-mono text-xs text-[#0F766E]">
+                          {executionResult.expectedOutput || "(empty)"}
                         </pre>
-                      </div>
-                    )}
-
-                    {executionResult.stderr && (
-                      <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-rose-700">Runtime Stderr</p>
-                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded border border-rose-200 bg-rose-50 p-2 font-mono text-xs text-rose-800">
-                          {executionResult.stderr}
-                        </pre>
-                      </div>
-                    )}
-
-                    {executionResult.compileOutput && (
-                      <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-amber-800">Compiler Diagnostic</p>
-                        <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded border border-amber-200 bg-amber-50 p-2 font-mono text-xs text-amber-900">
-                          {executionResult.compileOutput}
-                        </pre>
-                      </div>
-                    )}
-
-                    {executionResult.status === "Accepted" && (
-                      <div className="mt-3 rounded-xl border border-[#12634a]/30 bg-[#eef4ee] p-3.5">
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="inline-flex items-center justify-center rounded bg-[#12634a] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                VERIFIED
-                              </span>
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#12634a]">
-                                100-Pt Readiness Progress
-                              </span>
-                            </div>
-                            <h4 className="mt-1 text-xs font-bold text-[#142a24]">
-                              Keep building your verified coding &amp; project proof
-                            </h4>
-                            <p className="mt-0.5 text-[11px] text-[#53635a] leading-relaxed">
-                              Pair solved DSA breadth with a scored situational drill and an audited GitHub repository.
-                            </p>
-                          </div>
-                          <Link
-                            href="/readiness"
-                            className="btn-primary text-xs font-semibold py-2 px-3 text-center whitespace-nowrap self-start sm:self-center"
-                          >
-                            View Readiness →
-                          </Link>
-                        </div>
                       </div>
                     )}
                   </div>
-                ) : (
-                  <div>
-                    <div className="mb-2 text-xs text-[#59675f] font-mono">Runner: {runtimeLabel}</div>
-                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded border border-[#dce3dc] bg-[#fafbf8] p-3 font-mono text-xs text-[#53635a]">
-                      {rawConsoleOutput}
+
+                  {executionResult.stderr && (
+                    <pre className="max-h-16 overflow-auto whitespace-pre-wrap rounded-md border border-[#fecaca] bg-[#fef2f2] p-2 font-mono text-xs text-[#B91C1C]">
+                      {executionResult.stderr}
                     </pre>
-                  </div>
-                )}
-              </div>
+                  )}
 
-              {/* Mobile Quick-Return to Code Editor */}
-              <div className="col-span-full flex items-center justify-between xl:hidden pt-1">
-                <button
-                  type="button"
-                  onClick={() => setMobileTab("code")}
-                  className="w-full rounded-xl border border-[#dce3dc] bg-white py-2.5 text-xs font-bold text-[#142a24] hover:bg-[#eef4ee] transition flex items-center justify-center gap-1.5"
-                >
-                  <span>← Back to Code Editor</span>
-                </button>
-              </div>
+                  {executionResult.compileOutput && (
+                    <pre className="max-h-16 overflow-auto whitespace-pre-wrap rounded-md border border-[#ead0b3] bg-[#fef6ee] p-2 font-mono text-xs text-[#B45309]">
+                      {executionResult.compileOutput}
+                    </pre>
+                  )}
+
+                  {executionResult.status === "Accepted" && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#b7dbd6] bg-[#edf7f6] px-3 py-2">
+                      <span className="text-xs font-medium text-[#0F766E]">
+                        Verified problem recorded toward 100-pt Readiness.
+                      </span>
+                      <Link href="/readiness" className="text-xs font-medium text-[#144A38] hover:underline shrink-0">
+                        View Readiness →
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex-1 flex flex-col justify-center">
+                  <div className="mb-1.5 font-mono text-[11px] text-[#8A8780]">Runner: {runtimeLabel}</div>
+                  <pre className="overflow-auto whitespace-pre-wrap rounded-md border border-[#E6E3DC] bg-[#FAF9F6] p-3 font-mono text-xs text-[#5C5A55]">
+                    {rawConsoleOutput}
+                  </pre>
+                </div>
+              )}
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
     </div>
   );
