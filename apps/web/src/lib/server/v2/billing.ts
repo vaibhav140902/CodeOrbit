@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { plans } from "../../v2/catalog.ts";
+import { findV2Plan } from "../../v2/catalog.ts";
 import { V2Error, eq, rpc, store } from "../v2-store.ts";
 import { ensureRecruiterOrg } from "./introductions.ts";
 
@@ -13,7 +13,7 @@ function razorpayKeys() {
 }
 
 export async function createV2Order(uid: string, planId: string) {
-  const plan = plans.find((p) => p.id === planId);
+  const plan = findV2Plan(planId);
   if (!plan) {
     throw new V2Error("Unknown purchase plan selected.", 400);
   }

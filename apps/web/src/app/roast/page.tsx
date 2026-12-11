@@ -1,3 +1,14 @@
-import {V2Page} from "@/components/v2/page";
-import {RoastUpload} from "@/components/v2/workflows";
-export default function Page(){return <V2Page eyebrow='A clearer first impression' title='Your resume. Less guesswork.' description='Get specific feedback on your actual words, with two rewrites that keep the facts intact.'><RoastUpload/></V2Page>}
+import { V2Page } from "@/components/v2/page";
+import { ResumeStudioTabs } from "@/components/v2/ResumeStudioTabs";
+
+export default function Page() {
+  return (
+    <V2Page
+      eyebrow="ATS Resume Studio"
+      title="Tailor once. Pass every parser cleanly."
+      description="Convert raw resume text into single-column Overleaf LaTeX, selectable vector PDF, and Workday-safe DOCX without invented metrics."
+    >
+      <ResumeStudioTabs />
+    </V2Page>
+  );
+}

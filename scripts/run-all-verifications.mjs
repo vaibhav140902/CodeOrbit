@@ -25,6 +25,7 @@ const suites = [
   { file: "adversarial-security-test.mjs", title: "Adversarial Audit: Spoofing, RBAC, 410s & 44 Suites" },
   { file: "test-leetcode-harness.mjs", title: "LeetCode Engine: Multi-Format Inputs & Equivalence" },
   { file: "test-v2-market-reset.mjs", title: "V2 Reset: Scenarios, SSRF, Rubric, HTTP & Card PNG" },
+  { file: "test-step1-ats-cv.mjs", title: "Step 1: ATS CV Engine (LaTeX, Text-Layer PDF, Zero-Table DOCX)" },
 ];
 
 let totalPassed = 0;

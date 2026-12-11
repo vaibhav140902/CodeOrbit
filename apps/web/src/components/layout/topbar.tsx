@@ -6,9 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import { usePlatformAuth } from "@/lib/auth-context";
 
 const STUDENT_TABS = [
-  { href: "/roast", label: "Roast" },
+  { href: "/roast", label: "Resume" },
   { href: "/practice", label: "Practice" },
   { href: "/readiness", label: "Readiness" },
+  { href: "/compete", label: "Compete" },
 ] as const;
 
 export function Topbar() {

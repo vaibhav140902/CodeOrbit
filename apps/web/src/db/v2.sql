@@ -432,8 +432,8 @@ begin
  if not found or o.amount<>p_amount or p_currency<>'INR' then raise exception 'payment_mismatch';end if;
  if o.status='captured' then if o.provider_payment<>p_payment then raise exception 'payment_identity_mismatch';end if;return;end if;
  if o.status<>'pending' then raise exception 'invalid_payment_transition';end if;
- d=case o.plan_id when 'roast-pro' then 30 when 'sprint-30' then 30 when 'season-120' then 120 when 'recruiter-starter-15' then 60 when 'recruiter-growth-60' then 30 else null end;
- u=case o.plan_id when 'roast-pro' then 10 when 'recruiter-starter-15' then 15 when 'recruiter-growth-60' then 60 else 1 end;
+ d=case o.plan_id when 'roast-pro' then 30 when 'ats-pro' then 30 when 'placement-pro' then 60 when 'sprint-30' then 30 when 'season-120' then 120 when 'recruiter-starter-15' then 60 when 'recruiter-growth-60' then 30 else null end;
+ u=case o.plan_id when 'roast-pro' then 10 when 'ats-pro' then 10 when 'placement-pro' then 10 when 'recruiter-starter-15' then 15 when 'recruiter-growth-60' then 60 else 1 end;
  if d is null then raise exception 'unknown_plan';end if;
  update v2_orders set provider_payment=p_payment,status='captured' where id=o.id;
  insert into v2_grants(user_id,plan_id,order_id,units,expires_at) values(o.user_id,o.plan_id,o.id,u,now()+make_interval(days=>d));

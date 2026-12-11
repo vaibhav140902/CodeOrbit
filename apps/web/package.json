@@ -13,6 +13,8 @@
     "@codeorbit/schema": "*",
     "@codeorbit/ui": "*",
     "@monaco-editor/react": "^4.7.0",
+    "@react-pdf/renderer": "^4.9.2",
+    "docx": "^9.16.2",
     "firebase": "^12.4.0",
     "framer-motion": "^12.38.0",
     "mammoth": "^1.11.0",

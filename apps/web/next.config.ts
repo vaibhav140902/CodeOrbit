@@ -26,7 +26,7 @@ const nextConfig: NextConfig = {
   },
   outputFileTracingRoot: path.join(__dirname, "../../"),
   transpilePackages: ["@codeorbit/ui", "@codeorbit/schema"],
-  serverExternalPackages: ["pdf-parse", "mammoth", "pdf-lib"],
+  serverExternalPackages: ["pdf-parse", "mammoth", "pdf-lib", "@react-pdf/renderer", "docx"],
   async redirects() {
     return [
       { source: "/dashboard", destination: "/readiness", permanent: false },

@@ -3,6 +3,8 @@ export type PlanAudience = "student" | "recruiter";
 export interface V2Plan {
   id:
     | "roast-pro"
+    | "ats-pro"
+    | "placement-pro"
     | "sprint-30"
     | "season-120"
     | "recruiter-starter-15"
@@ -107,6 +109,48 @@ export const plans: readonly V2Plan[] = [
     ],
   },
 ] as const;
+
+export const atsAddonPlans: readonly V2Plan[] = [
+  {
+    id: "ats-pro",
+    name: "ATS Pro Pack",
+    price: 99,
+    amountPaise: 9900,
+    days: 30,
+    units: 10,
+    audience: "student",
+    description:
+      "Up to 10 JD-tailored ATS resume runs plus selectable vector PDF and native Workday/Naukri DOCX exports for 30 days.",
+    highlights: [
+      "10 JD-tailored AI ATS audits and rewrites",
+      "Text-layer vector PDF export across 3 templates",
+      "Zero-table DOCX export built for Indian ATS parsers",
+      "One-time UPI pass — auto-expires after 30 days",
+    ],
+  },
+  {
+    id: "placement-pro",
+    name: "Placement Pro Pass",
+    price: 349,
+    amountPaise: 34900,
+    days: 60,
+    units: 10,
+    audience: "student",
+    recommended: true,
+    description:
+      "Complete 60-day placement toolkit: unlimited ATS PDF/DOCX exports, 2025–2026 scenario drills, and Socratic hints.",
+    highlights: [
+      "Unlimited ATS tailored PDF, DOCX, and LaTeX exports",
+      "All 2025–2026 progressive multi-file scenario drills",
+      "Cached Socratic hints without spoiling full answers",
+      "One-time UPI pass — auto-expires after 60 days",
+    ],
+  },
+] as const;
+
+export function findV2Plan(planId: string): V2Plan | undefined {
+  return [...plans, ...atsAddonPlans].find((p) => p.id === planId);
+}
 
 export const V2_NON_AFFILIATION_NOTICE =
   "Original 2025–2026 engineering simulation created by CodeOrbit — not affiliated with or endorsed by any third-party company.";
