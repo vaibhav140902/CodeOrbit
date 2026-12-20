@@ -1,10 +1,10 @@
 import { AppFrame } from "@/components/layout/app-frame";
-import { ResumeBuilderOverview } from "@/components/resume/resume-builder-overview";
+import { ClassicBuilder } from "@/components/resume/ClassicBuilder";
 
 export default function ResumeBuilderPage() {
   return (
     <AppFrame>
-      <ResumeBuilderOverview />
+      <ClassicBuilder />
     </AppFrame>
   );
 }

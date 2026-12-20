@@ -1,0 +1,98 @@
+// Requires Playwright Chromium and a local app with the Classic endpoint from #29.
+// Run node scripts/test-resume-builder.mjs [port] from the repository root.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { PDFParse } from "pdf-parse";
+const { chromium } = createRequire(import.meta.url)("playwright");
+const port = Number(process.argv[2] ?? 3001);
+assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+const origin = "http://127.0.0.1:" + port;
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+try {
+  for (const width of [1280, 375]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, acceptDownloads: true });
+    await context.route("**/*", route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort());
+    const studio = await context.newPage();
+    await studio.goto(origin + "/roast");
+    const popup = context.waitForEvent("page");
+    await studio.getByRole("link", {name: /Build a resume/}).click();
+    const page = await popup;
+    await page.waitForURL(origin + "/resume-builder");
+    const preview = page.getByRole("complementary", { name: "Resume preview" });
+    const field = name => page.locator("main form").getByLabel(name);
+    const click = name => page.getByRole("button", {name, exact: true}).click();
+    const submit = () => click("Download free Classic PDF");
+    const requests = [];
+    page.on("request", req => {
+      if (req.method() === "POST") requests.push(req);
+    });
+    await preview.getByText("Your first page").waitFor();
+    assert.equal(await field("Full name").inputValue(), "");
+    assert.equal(await field("Company").count(), 0);
+    await field("Full name").fill("Mira Demo");
+    await field("Email").fill("mira@example.invalid");
+    await field("Skills, separated by commas").fill("Java, SQL");
+    await field("Summary").fill("Earlier draft");
+    await click("Add education");
+    await field("School or university").fill("Fictional University");
+    await field("Degree").fill("Computer Science");
+    await field("Start date").fill("2022");
+    await field("End date").fill("2026");
+    await click("Add experience");
+    await field("Company").fill("Deleted example");
+    await click("Remove work experience 1");
+    await click("Add project");
+    await field("Project name").fill("Library catalog");
+    await field("Technologies, separated by commas").fill("Java");
+    await field("Highlights, one per line").fill("Catalog search. ".repeat(18));
+    await field("Project URL").fill("https://example.invalid/library");
+    await preview.getByText("Library catalog", {exact: false}).first().waitFor();
+    assert.doesNotMatch(await preview.innerText(), /Deleted example|Sample Structure|Candidate Name/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(requests.length, 0);
+
+    // Exercise an actual renderer limitation, then correct the draft and download it.
+    await field("Summary").fill("नमस्ते");
+    await submit();
+    await page.getByRole("alert").filter({hasText:/unsupported|Latin/i}).waitFor();
+    assert.equal(await field("Full name").inputValue(), "Mira Demo");
+    await field("Summary").fill("Revised draft");
+    const pending = page.waitForEvent("download");
+    await submit();
+    const download = await pending;
+    assert.equal(download.suggestedFilename(), "resume-classic.pdf");
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const pdf = new PDFParse({data: new Uint8Array(Buffer.concat(chunks))});
+    try {
+      const {text} = await pdf.getText();
+      for (const value of ["Mira Demo", "Fictional University", "Revised draft", "Library catalog", "Java", "SQL", "example.invalid/library"]) {
+        assert.ok(text.includes(value), "Missing expected fictional field in PDF");
+      }
+      assert.doesNotMatch(text, /Deleted example|Earlier draft|Candidate Name|EXPERIENCE/i);
+    } finally {
+      await pdf.destroy();
+    }
+    assert.equal(requests.length, 2);
+    for (const req of requests) {
+      assert.equal(req.url(), origin + "/api/resume/classic");
+      assert.equal(req.postDataJSON().template, "classic");
+      assert.deepEqual(req.postDataJSON().resume.experience, []);
+    }
+    const response = await requests[1].response();
+    assert.equal(response.status(), 200);
+    assert.match(response.headers()["cache-control"], /private, no-store/);
+    assert.match(response.headers()["content-disposition"], /^attachment/);
+    assert.equal(page.url(), origin + "/resume-builder");
+    assert.equal(await page.evaluate(() => [localStorage, sessionStorage].some(storage =>
+      JSON.stringify(storage).includes("Mira Demo"))), false);
+    page.once("dialog", dialog => dialog.accept());
+    await click("Clear draft");
+    await preview.getByText("Your first page").waitFor();
+    await context.close();
+    console.log("PASS guest builder, error recovery and real PDF at", width);
+  }
+} finally {
+  await browser.close();
+}
