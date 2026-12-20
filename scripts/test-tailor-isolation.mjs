@@ -333,3 +333,37 @@ test("a Project Manager job is not a projects section", async () => {
   const tailor = fixture(false, false, result => result.resume.experience.push({ ...position, role: "Project Manager" }));
   assert.equal((await tailor("mira", source)).resume.experience[0].role, "Project Manager");
 });
+
+for (const heading of [
+  "Academic Projects (2020)", "Projects (2)", "Academic Projects | 2020–2021",
+  "3. Selected Projects", "Personal Projects (Jan 2020 to Present)", "Academic | Projects",
+]) {
+  test("stop employment evidence at " + heading, async () => {
+    const mixed = { ...input, resumeText: withJob.resumeText + "\n" + heading + "\n" + projectRow };
+    for (const persistent of [false, true]) {
+      const tailor = fixture(persistent, false, result => result.resume.experience.push(projectJob));
+      await assert.rejects(tailor("mira", mixed), { status: 422 });
+      const retry = await tailor("mira", mixed);
+      assert.equal(retry.cached, false);
+      assert.equal(retry.resume.experience.length, 0);
+      assert.equal(retry.resume.projects[0].name, "Library");
+      assert.equal((await tailor("mira", mixed)).cached, true);
+    }
+
+    const stale = sampleResult();
+    stale.resume.experience.push(projectJob);
+    await assert.rejects(fixture(true, false, undefined, stale)("mira", mixed), { status: 422 });
+    const valid = fixture(true, false, result => result.resume.experience.push(position));
+    assert.equal((await valid("mira", mixed)).resume.experience[0].company, position.company);
+  });
+}
+
+test("keep a real Project Manager role and an employer ending in Projects", async () => {
+  const job = { ...position, role: "Project Manager", company: "Demo Projects" };
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nWork Experience\nProject Manager | Demo Projects | Jan 2021 – May 2024",
+  };
+  const tailor = fixture(false, false, result => result.resume.experience.push(job));
+  assert.equal((await tailor("mira", source)).resume.experience[0].company, job.company);
+});

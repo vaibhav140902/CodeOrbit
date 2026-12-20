@@ -229,17 +229,24 @@ function employmentRows(source: string): string[] {
   const work = /^(?:(?:relevant |previous )?(?:work |professional |industry |internship |employment )?experience|(?:work|employment|career) history|employment|internships?)$/;
   const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio)?$/u;
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
+  const endsWork = (text: string) => projects.test(text) || other.test(text) ||
+    /^(?:academic|volunteer|leadership|research) experience$/.test(text);
   const rows: string[] = [];
   let inWork = false;
   for (const raw of source.split(/[\r\n]+/)) {
     const line = employmentText(raw);
     if (!line) continue;
+    // A count or date on "Projects (2)" or "Academic Projects | 2020–2021"
+    // must still end the work section. Only simplify the section label, never
+    // the job evidence or the positive test that opens a work section.
+    const label = (/[|:]/.test(raw) ? employmentText(raw.split(/[|:]/, 1)[0] ?? "") : line)
+      .replace(/^\d+ /, "")
+      .replace(/ (?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) )?\d+\b.*$/, "");
     if (work.test(line)) {
       // Prevent a wrapped match from spanning distinct sections.
       rows.push("|");
       inWork = true;
-    } else if (projects.test(line) || other.test(line) ||
-      /^(?:academic|volunteer|leadership|research) experience$/.test(line)) {
+    } else if (endsWork(line) || endsWork(label)) {
       inWork = false;
     } else if (inWork) {
       rows.push(line);
