@@ -34,8 +34,7 @@ const UNLIMITED_TAILOR_PLANS = new Set([
 const PRO_TAILOR_PLANS = new Set(["ats-pro", "ATS_PRO", "roast-pro"]);
 
 // Non-production local dev fallback stores (disabled in NODE_ENV === "production").
-const devTailorCache = new Map<string, TailorResponse>();
-const devTailorRunsByUser = new Map<string, Set<string>>();
+const devTailorRunsByUser = new Map<string, Map<string, TailorResponse>>();
 
 export interface AtsEntitlementStatus {
   signedIn: boolean;
@@ -332,13 +331,13 @@ export async function tailorResumeWithAi(
       throw new V2Error("Persistence backend is not configured.", 503);
     }
 
-    const cached = devTailorCache.get(cacheKey);
+    const runs = devTailorRunsByUser.get(uid) ?? new Map<string, TailorResponse>();
+    const cached = runs.get(cacheKey);
     if (cached) {
       return { ...cached, cached: true, entitlement };
     }
 
-    const usedSet = devTailorRunsByUser.get(uid) ?? new Set<string>();
-    if (!usedSet.has(cacheKey) && usedSet.size >= maxRuns) {
+    if (runs.size >= maxRuns) {
       throw new V2Error(
         "Free JD-tailored resume limit reached. Upgrade to ATS Pro Pack (₹99) or Placement Pro Pass (₹349) for extra tailored runs and PDF/DOCX exports.",
         402
@@ -346,9 +345,8 @@ export async function tailorResumeWithAi(
     }
 
     const generated = await callGeminiAtsTailor(input);
-    devTailorCache.set(cacheKey, generated);
-    usedSet.add(cacheKey);
-    devTailorRunsByUser.set(uid, usedSet);
+    runs.set(cacheKey, generated);
+    devTailorRunsByUser.set(uid, runs);
     const updatedStatus = await getAtsEntitlementStatus(uid);
     return { ...generated, cached: false, entitlement: updatedStatus };
   }
@@ -384,28 +382,7 @@ export async function tailorResumeWithAi(
   }
 
   try {
-    const sharedCache = await store<Array<{ payload: unknown }>>(
-      `v2_ai_cache?cache_key=eq.${eq(cacheKey)}&kind=eq.ats-tailor&limit=1`
-    ).catch(() => []);
-
-    const sharedParsed = sharedCache[0]?.payload
-      ? TailorResponseSchema.safeParse(sharedCache[0].payload)
-      : null;
-
-    if (sharedParsed?.success) {
-      await rpc("v2_finish_job", {
-        p_owner: owner,
-        p_id: job.id,
-        p_result: sharedParsed.data,
-        p_success: true,
-      });
-      return {
-        ...sharedParsed.data,
-        cached: true,
-        entitlement: await getAtsEntitlementStatus(uid),
-      };
-    }
-
+    // Only completed jobs for this owner may supply personalized feedback.
     const generated = await callGeminiAtsTailor(input);
 
     await rpc("v2_finish_job", {
@@ -414,12 +391,6 @@ export async function tailorResumeWithAi(
       p_result: generated,
       p_success: true,
     });
-
-    await store("v2_ai_cache?on_conflict=cache_key", {
-      method: "POST",
-      headers: { Prefer: "resolution=ignore-duplicates" },
-      body: JSON.stringify({ cache_key: cacheKey, kind: "ats-tailor", payload: generated }),
-    }).catch(() => null);
 
     return {
       ...generated,
