@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { useFeedbackLogin } from "./useFeedbackLogin";
 import { useCallback, useEffect, useState } from "react";
 import { usePlatformAuth } from "@/lib/auth-context";
 import { generateResumeLatex } from "@/lib/resume/latex";
@@ -57,7 +57,7 @@ async function loadRazorpayCheckout(): Promise<RzpConstructor | null> {
   return (window as unknown as { Razorpay?: RzpConstructor }).Razorpay ?? null;
 }
 
-export function AtsResumeWorkspace() {
+export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   const { user, signInWithGoogle, signInWithGithub } = usePlatformAuth();
 
   const [fileName, setFileName] = useState<string>("");
@@ -87,6 +87,8 @@ export function AtsResumeWorkspace() {
   const [checkoutBusyPlan, setCheckoutBusyPlan] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
+
+  const login = useFeedbackLogin(setErrorMessage);
 
   const getBearerHeaders = useCallback(async (): Promise<Record<string, string>> => {
     if (!user) return {};
@@ -169,6 +171,7 @@ export function AtsResumeWorkspace() {
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (login.intent.current || generating || extracting) return;
     setErrorMessage("");
     setStatusMessage("");
     setSignInPrompt(false);
@@ -327,7 +330,7 @@ export function AtsResumeWorkspace() {
     setErrorMessage("");
     setStatusMessage("");
     if (!user) {
-      setSignInPrompt(true);
+      setErrorMessage("Sign in before choosing a pass.");
       return;
     }
 
@@ -422,6 +425,8 @@ export function AtsResumeWorkspace() {
         {/* LEFT PANE: Upload + Role + JD + Diagnostic */}
         <div className="lg:col-span-5 space-y-5 min-w-0">
           <form
+            ref={login.form}
+            inert={login.pending}
             onSubmit={(e) => void handleGenerate(e)}
             className="bg-white border border-[#E6E3DC] rounded-2xl p-5 sm:p-6 shadow-[0_2px_12px_-4px_rgba(20,20,18,0.06)] space-y-5"
           >
@@ -554,36 +559,6 @@ export function AtsResumeWorkspace() {
               {generating ? "Tailoring against JD facts..." : "Generate ATS Resume"}
             </button>
 
-            {signInPrompt && !user && (
-              <div className="rounded-xl border border-[#E6E3DC] bg-[#F4F2EC] p-4 space-y-3">
-                <p className="text-xs font-medium text-[#141413]">
-                  Sign in once to unlock your 1 free JD-tailored run and save cache history.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void signInWithGoogle().catch((err) => setErrorMessage(err.message))}
-                    className="min-h-[40px] rounded-lg border border-[#CFCBC2] bg-white px-3 py-2 text-xs font-medium text-[#141413] hover:bg-[#FAF9F6]"
-                  >
-                    Continue with Google
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void signInWithGithub().catch((err) => setErrorMessage(err.message))}
-                    className="min-h-[40px] rounded-lg border border-[#CFCBC2] bg-white px-3 py-2 text-xs font-medium text-[#141413] hover:bg-[#FAF9F6]"
-                  >
-                    Continue with GitHub
-                  </button>
-                </div>
-                <p className="text-[11px] text-[#5C5A55]">
-                  Prefer email sign-in?{" "}
-                  <Link href="/login" className="text-[#144A38] font-medium underline">
-                    Open login page
-                  </Link>
-                </p>
-              </div>
-            )}
-
             {statusMessage && (
               <p
                 role="status"
@@ -602,6 +577,7 @@ export function AtsResumeWorkspace() {
               </p>
             )}
           </form>
+          {active && signInPrompt && (!user || login.pending) && login.controls}
 
           {/* Compact Score Delta & Keyword Audit */}
           <div className="bg-white border border-[#E6E3DC] rounded-2xl p-5 sm:p-6 space-y-4">

@@ -15,8 +15,17 @@ const { outputFiles } = await build({
       import {ResumeStudioTabs} from "./apps/web/src/components/v2/ResumeStudioTabs";
       const root = createRoot(document.body.appendChild(document.createElement("main")));
       window.posts = [];
-      window.fetch = async (url, opts) => {
-        if (opts.method === "POST") window.posts.push(url);
+      window.testFetch = window.fetch = async (url, opts) => {
+        if (opts.method === "POST") {
+          window.posts.push(url);
+          window.submitted = JSON.parse(opts.body);
+          if (window.acceptRetry) return Response.json({
+            resume: {header: {fullName: "Mira Demo"}}, cached: false,
+            atsScoreBefore: 40, atsScoreAfter: 60, topFixes: ["Fictional retry result"],
+            matchedKeywords: ["Java"], missingKeywords: ["Redis"]
+          });
+          return Response.json({message: "Unverified skill"}, {status:422});
+        }
         return Response.json({});
       };
       window.changeUser = uid => {
@@ -34,7 +43,12 @@ const { outputFiles } = await build({
       builder.onLoad({ filter: /.*/, namespace: "test" }, () => ({
         contents: `
           export default "a";
-          export const usePlatformAuth = () => ({user: window.viewer});
+          export const usePlatformAuth = () => ({
+            user: window.viewer,
+            signInWithGoogle: async () => { throw new Error("Cancelled"); },
+            signInWithGithub: () => new Promise(resolve => { window.finishLogin = resolve; }),
+            signInWithEmail: async () => {},
+          });
           export const ROLE_OPTIONS = [{id:"backend",label:"Backend"},{id:"frontend",label:"Frontend"}];
           export const SAMPLE_PREVIEW_RESUME = {}, TEMPLATE_OPTIONS = [];
           export const ResumePreviewSheet = () => null, generateResumeLatex = () => "";
@@ -174,6 +188,73 @@ try {
     assert.equal(await jd.inputValue(), "");
     await tab(/Quick PDF/);
     assert.equal(await upload.evaluate(el => el.files.length), 0);
+    await page.evaluate(() => { window.fetch = window.testFetch; });
+    // A cancelled provider must not spend a run. A successful explicit retry should
+    // send one request even if the viewer arrives before the provider promise settles.
+    await tab(/ATS CV/);
+    await click("Paste / edit text");
+    await resume.fill(fictional);
+    await jd.fill("j".repeat(40));
+    await click("Frontend");
+    await click("Generate ATS Resume");
+    await click("Continue with Google");
+    await page.getByRole("alert").waitFor();
+    assert.equal(await resume.inputValue(), fictional);
+    const before = await page.evaluate(() => window.posts.length);
+    await click("Continue with GitHub");
+    await page.waitForFunction(() => typeof window.finishLogin === "function");
+    await tab(/Quick PDF/);
+    await click("Continue with Google");
+    await page.getByText(/Finish the current sign-in/).waitFor();
+    await changeUser("returning");
+    await page.getByRole("button", { name: "Roast my resume" }).waitFor();
+    assert.equal(await page.evaluate(() => window.posts.length), before);
+    await page.evaluate(() => window.finishLogin());
+    await tab(/ATS CV/);
+    await page.waitForFunction(n => window.posts.length > n, before, {timeout: 3500});
+    await page.getByText("Unverified skill").waitFor();
+    assert.equal(await resume.inputValue(), fictional);
+    assert.equal(await jd.inputValue(), "j".repeat(40));
+    await changeUser("returning");
+    await page.waitForFunction(() => !document.querySelector("main form button[type=submit]").disabled);
+    assert.deepEqual(await page.evaluate(() => window.posts.slice(1)), ["/api/resume/tailor"]);
+    assert.deepEqual(await page.evaluate(() => window.submitted), {
+      targetRole: "frontend", resumeText: fictional, jobDescription: "j".repeat(40),
+    });
+    await page.evaluate(() => { window.acceptRetry = true; });
+    await click("Generate ATS Resume");
+    await page.getByText("Fictional retry result").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.posts.slice(1)), ["/api/resume/tailor", "/api/resume/tailor"]);
+    await changeUser(null);
+    await page.waitForFunction(() => document.querySelector("#ats-jd-input").value === "");
+    assert.equal(await page.getByText("Fictional retry result").count(), 0);
+    await tab(/Quick PDF/);
+    await upload.setInputFiles(file("guest.pdf", "application/pdf"));
+    await click("Sign in with email");
+    await page.getByLabel("Email", {exact:true}).fill("demo@example.invalid");
+    await page.getByLabel("Password", {exact:true}).fill("fictional-only");
+    await click("Sign in");
+    await changeUser("roaster");
+    await page.getByText("Fictional feedback").waitFor({timeout: 3500});
+    await changeUser("roaster");
+    await tab(/ATS CV/);
+    assert.deepEqual(await page.evaluate(() => window.posts), ["roast", "/api/resume/tailor", "/api/resume/tailor", "roast"]);
+    await changeUser(null);
+    await click("Paste / edit text");
+    await resume.fill(fictional);
+    await jd.fill("x".repeat(40));
+    await click("Generate ATS Resume");
+    await page.evaluate(() => { delete window.finishLogin; });
+    await click("Continue with GitHub");
+    await page.waitForFunction(() => typeof window.finishLogin === "function");
+    await click("Clear both drafts");
+    await page.evaluate(() => window.finishLogin());
+    await changeUser("after-clear");
+    await tab(/Quick PDF/);
+    await page.getByRole("button", {name:"Roast my resume"}).waitFor();
+    assert.equal(await page.evaluate(() => window.posts.length), 4);
+    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+    assert.equal(page.url(), "https://studio.invalid/");
     await page.close();
     console.log("PASS studio draft lifecycle at", width);
   }

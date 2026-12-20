@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { usePlatformAuth } from "@/lib/auth-context";
 import { AtsResumeWorkspace } from "./AtsResumeWorkspace";
+import { FeedbackSession } from "./useFeedbackLogin";
 import { RoastUpload } from "./RoastWorkspace";
 
 export function ResumeStudioTabs() {
@@ -73,14 +74,14 @@ export function ResumeStudioTabs() {
         </p>
       </div>
 
-      <div key={session.revision}>
+      <FeedbackSession key={session.revision}>
         <div role="tabpanel" id={`${id}-tailor`} aria-labelledby={`${id}-tailor-tab`} hidden={tab !== "tailor"}>
-          <AtsResumeWorkspace />
+          <AtsResumeWorkspace active={tab === "tailor"} />
         </div>
         <div role="tabpanel" id={`${id}-roast`} aria-labelledby={`${id}-roast-tab`} hidden={tab !== "roast"}>
           <RoastUpload active={tab === "roast"} />
         </div>
-      </div>
+      </FeedbackSession>
     </div>
   );
 }

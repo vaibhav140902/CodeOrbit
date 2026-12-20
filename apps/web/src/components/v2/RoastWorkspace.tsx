@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useFeedbackLogin } from "./useFeedbackLogin";
 import { useEffect, useState } from "react";
 import { captureReferralFromWindow, v2Request } from "@/lib/v2/client";
 import { usePlatformAuth } from "@/lib/auth-context";
@@ -81,8 +82,7 @@ function ScoreCard({ score }: { score: number }) {
 }
 
 export function RoastUpload({ heroMode = false, active = true }: { heroMode?: boolean; active?: boolean }) {
-  const { user, signInWithGoogle, signInWithGithub, signInWithEmail } = usePlatformAuth();
-  const [emailOpen, setEmailOpen] = useState(false);
+  const { user } = usePlatformAuth();
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [locale, setLocale] = useState<"en" | "hinglish">("en");
@@ -90,6 +90,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
   const [jd, setJd] = useState("");
   const [stage, setStage] = useState<string>("");
   const [error, setError] = useState<string>("");
+  const login = useFeedbackLogin(setError);
   const [refCode, setRefCode] = useState<string | null>(null);
   const [referralStats, setReferralStats] = useState<ReferralSummary | null>(null);
   const [response, setResult] = useState<{ owner: string; id: string; result: RoastResult; cached: boolean } | null>(null);
@@ -128,6 +129,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (login.intent.current || stage) return;
     setError("");
     if (!file) {
       setError("Select or drop your PDF resume first.");
@@ -235,27 +237,8 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
   ) : null;
 
   const formElement = (
-    <>
-    {active && emailOpen && !user && (
-      <form className="v2-panel p-6 mb-4 space-y-3" onSubmit={async event => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const fields = new FormData(form);
-        setError("");
-        try {
-          await signInWithEmail(String(fields.get("email")).trim(), String(fields.get("password")));
-          setEmailOpen(false);
-        } catch {
-          setError("Sign-in failed. Check your email and password and try again.");
-        }
-      }}>
-        <label className="block">Email<input className="v2-input" type="email" name="email" autoComplete="username" required /></label>
-        <label className="block">Password<input className="v2-input" type="password" name="password" autoComplete="current-password" required /></label>
-        <button className="v2-button accent" type="submit">Sign in</button>
-        <button className="v2-button secondary" type="button" onClick={() => setEmailOpen(false)}>Cancel</button>
-      </form>
-    )}
-    <form onSubmit={handleSubmit} className="v2-panel p-6 sm:p-7">
+    <div className="min-w-0 space-y-3">
+    <form ref={login.form} inert={login.pending} onSubmit={handleSubmit} className="v2-panel p-6 sm:p-7">
       <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
         <div>
           <h2 className="font-serif text-2xl sm:text-[26px] font-normal tracking-[-0.02em] leading-[1.1] text-[#141413] m-0">
@@ -348,25 +331,6 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
             {stage ? "Analyzing PDF..." : "Roast my resume"}
           </button>
         )}
-        {!user && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              className="v2-button secondary v2-btn-sm"
-              onClick={() => void signInWithGoogle().catch((err) => setError(err.message))}
-            >
-              Continue with Google
-            </button>
-            <button
-              type="button"
-              className="v2-button secondary v2-btn-sm"
-              onClick={() => void signInWithGithub().catch((err) => setError(err.message))}
-            >
-              Continue with GitHub
-            </button>
-            <button type="button" className="underline sm:col-span-2" onClick={() => setEmailOpen(true)}>Sign in with email</button>
-          </div>
-        )}
       </div>
 
       {heroMode && resultPanel && (
@@ -375,7 +339,8 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
         </div>
       )}
     </form>
-    </>
+    {active && (!user || login.pending) && login.controls}
+    </div>
   );
 
   if (heroMode) {
