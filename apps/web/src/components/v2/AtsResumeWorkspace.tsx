@@ -70,7 +70,11 @@ export function AtsResumeWorkspace() {
   const [jobDescription, setJobDescription] = useState<string>("");
   const [template, setTemplate] = useState<TemplateId>("classic");
 
-  const [tailorResult, setTailorResult] = useState<TailorApiPayload | null>(null);
+  const [tailorResponse, setTailorResult] = useState<{ owner: string; data: TailorApiPayload } | null>(null);
+  const tailorResult = user && tailorResponse?.owner === user.uid ? tailorResponse.data : null;
+  useEffect(() => {
+    setTailorResult(previous => previous?.owner === user?.uid ? previous : null);
+  }, [user?.uid]);
   const [entitlement, setEntitlement] = useState<EntitlementState | null>(null);
 
   const [extracting, setExtracting] = useState<boolean>(false);
@@ -173,8 +177,8 @@ export function AtsResumeWorkspace() {
       setErrorMessage("Upload a text-based PDF/DOCX or paste at least 80 characters of your resume.");
       return;
     }
-    if (jobDescription.trim().length < 30) {
-      setErrorMessage("Paste a target job description (at least 30 characters).");
+    if (jobDescription.trim().length < 40) {
+      setErrorMessage("Paste a target job description (at least 40 characters).");
       return;
     }
     if (!user) {
@@ -215,7 +219,7 @@ export function AtsResumeWorkspace() {
         throw new Error(data.message || "Could not tailor your resume right now.");
       }
 
-      setTailorResult(data);
+      setTailorResult({ owner: user.uid, data });
       if (data.entitlement) {
         setEntitlement(data.entitlement);
       }
