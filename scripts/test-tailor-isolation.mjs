@@ -336,12 +336,14 @@ test("a Project Manager job is not a projects section", async () => {
 
 for (const heading of [
   "Academic Projects (2020)", "Projects (2)", "Academic Projects | 2020–2021",
+  "Projects & Coursework", "Academic Projects (Summer 2020)", "Academic Projects (B.Tech)",
+  "Projects and Training", "Selected Projects – Final Semester", "Personal Projects [Java]",
   "3. Selected Projects", "Personal Projects (Jan 2020 to Present)", "Academic | Projects",
 ]) {
   test("stop employment evidence at " + heading, async () => {
     const mixed = { ...input, resumeText: withJob.resumeText + "\n" + heading + "\n" + projectRow };
     for (const persistent of [false, true]) {
-      const tailor = fixture(persistent, false, result => result.resume.experience.push(projectJob));
+      const tailor = fixture(persistent, false, result => result.resume.experience.push(position, projectJob));
       await assert.rejects(tailor("mira", mixed), { status: 422 });
       const retry = await tailor("mira", mixed);
       assert.equal(retry.cached, false);
@@ -366,4 +368,12 @@ test("keep a real Project Manager role and an employer ending in Projects", asyn
   };
   const tailor = fixture(false, false, result => result.resume.experience.push(job));
   assert.equal((await tailor("mira", source)).resume.experience[0].company, job.company);
+});
+
+test("project mentions in prose must not hide a later real job", async () => {
+  const mixed = { ...withJob, resumeText: withJob.resumeText +
+    "\nManaged projects and teams.\nManaged projects & teams.\nProject Manager | Demo Projects | Jul 2020 – Dec 2020" };
+  const job = { ...earlier, role: "Project Manager", company: "Demo Projects" };
+  const tailor = fixture(false, false, result => result.resume.experience.push(position, job));
+  assert.equal((await tailor("mira", mixed)).resume.experience.length, 2);
 });

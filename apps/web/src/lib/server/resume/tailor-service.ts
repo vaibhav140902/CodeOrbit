@@ -228,6 +228,9 @@ function employmentText(text: string): string {
 function employmentRows(source: string): string[] {
   const work = /^(?:(?:relevant |previous )?(?:work |professional |industry |internship |employment )?experience|(?:work|employment|career) history|employment|internships?)$/;
   const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio)?$/u;
+  // In compound headings the second topic is unrestricted. Require a title
+  // prefix so a bullet like "Managed projects & teams" does not end a job.
+  const projectTitle = /^(?:(?:academic|personal|selected|key|technical|major|university|college|course|research|relevant|final|year) ){0,3}projects?$/;
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
   const endsWork = (text: string) => projects.test(text) || other.test(text) ||
     /^(?:academic|volunteer|leadership|research) experience$/.test(text);
@@ -242,11 +245,15 @@ function employmentRows(source: string): string[] {
     const label = (/[|:]/.test(raw) ? employmentText(raw.split(/[|:]/, 1)[0] ?? "") : line)
       .replace(/^\d+ /, "")
       .replace(/ (?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) )?\d+\b.*$/, "");
+    // Preserve the original label check. Also inspect the part before an
+    // annotation or conjunction while its punctuation is still available.
+    const title = raw.normalize("NFKC").split(/[(&[]|\s(?:and|[-–—/])\s/i, 1)[0] ?? "";
+    const qualifiedProject = projectTitle.test(employmentText(title).replace(/^\d+ /, ""));
     if (work.test(line)) {
       // Prevent a wrapped match from spanning distinct sections.
       rows.push("|");
       inWork = true;
-    } else if (endsWork(line) || endsWork(label)) {
+    } else if (endsWork(line) || endsWork(label) || qualifiedProject) {
       inWork = false;
     } else if (inWork) {
       rows.push(line);
