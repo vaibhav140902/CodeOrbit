@@ -339,6 +339,50 @@ try {
     assert.equal(await page.evaluate(() => window.posts.length), 9);
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
     assert.equal(page.url(), "https://studio.invalid/");
+
+    // An authorized export can still be reading bytes when the viewer leaves.
+    // Resolve even after cancellation to check the final download guard.
+    await page.evaluate(() => {
+      window.downloads = [];
+      HTMLAnchorElement.prototype.click = function () { window.downloads.push(this.download); };
+      window.fetch = async (url, opts) => {
+        if (url === "/api/resume/pdf" || url === "/api/resume/docx") {
+          window.exportSignal = opts.signal;
+          return { ok: true, status: 200, blob: () => new Promise(resolve => {
+            window.releaseExport = () => resolve(new Blob(["fictional report"]));
+          }) };
+        }
+        const response = await window.testFetch(url, opts);
+        if (url === "/api/resume/tailor" && opts.method === "POST") {
+          return Response.json({ ...await response.json(), entitlement: { entitled: true, planIds: ["ats-pro"] } });
+        }
+        return response;
+      };
+    });
+    for (const action of ["finish", "switch", "logout", "clear"]) {
+      if (action === "logout" || action === "clear") {
+        await changeUser("subscriber-" + action);
+        await click("Paste / edit text");
+        await resume.fill(fictional);
+        await jd.fill("f".repeat(40));
+      }
+      await click("Generate ATS Resume");
+      await page.getByText(/Pass active/).waitFor();
+      await page.evaluate(() => { window.releaseExport = null; });
+      await click(action === "logout" ? "Download DOCX (Best for Naukri/Workday)" : "Download PDF");
+      await page.waitForFunction(() => !!window.releaseExport);
+      if (action === "switch") await changeUser("second-viewer");
+      if (action === "logout") await changeUser(null);
+      if (action === "clear") await click("Clear both drafts");
+      if (action !== "finish") await page.waitForFunction(() => !document.querySelector("#ats-jd-input").value);
+      const files = await page.evaluate(async () => {
+        window.releaseExport();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return window.downloads;
+      });
+      assert.deepEqual(files, ["mira-demo-classic-ats.pdf"], "Unexpected export after " + action);
+      if (action !== "finish") assert.equal(await page.evaluate(() => window.exportSignal.aborted), true);
+    }
     await page.close();
     console.log("PASS studio draft lifecycle at", width);
   }

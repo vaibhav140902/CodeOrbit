@@ -1,7 +1,7 @@
 "use client";
 
 import { useFeedbackLogin } from "./useFeedbackLogin";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePlatformAuth } from "@/lib/auth-context";
 import { generateResumeLatex } from "@/lib/resume/latex";
 import {
@@ -80,6 +80,10 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   const [extracting, setExtracting] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
   const [exportingKind, setExportingKind] = useState<"pdf" | "docx" | null>(null);
+  const pendingExport = useRef<AbortController | null>(null);
+  // The studio remounts on Clear and viewer changes. Cancel before the next
+  // viewer can receive a file, including while a token or blob is pending.
+  useLayoutEffect(() => () => pendingExport.current?.abort(), [user?.uid]);
   const [copiedLatex, setCopiedLatex] = useState<boolean>(false);
 
   const [upgradeOpen, setUpgradeOpen] = useState<boolean>(false);
@@ -170,6 +174,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   };
 
   function requestReauthentication() {
+    pendingExport.current?.abort();
     setTailorResult(null);
     setEntitlement(null);
     setSignInPrompt("expired");
@@ -282,6 +287,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   };
 
   const handlePaidExport = async (kind: "pdf" | "docx") => {
+    if (pendingExport.current) return;
     setErrorMessage("");
     setStatusMessage("");
 
@@ -290,11 +296,15 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       return;
     }
 
+    const controller = new AbortController();
+    pendingExport.current = controller;
     setExportingKind(kind);
     try {
       const authHeaders = await getBearerHeaders();
+      if (controller.signal.aborted) return;
       const res = await fetch(`/api/resume/${kind}`, {
         method: "POST",
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
           ...authHeaders,
@@ -305,6 +315,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
         }),
       });
 
+      if (controller.signal.aborted) return;
       if (res.status === 401 || res.status === 402) {
         setUpgradeOpen(true);
         return;
@@ -316,6 +327,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       }
 
       const blob = await res.blob();
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       const slug =
@@ -330,10 +342,12 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setErrorMessage(
         err instanceof Error ? err.message : `Failed to export ${kind.toUpperCase()}.`
       );
     } finally {
+      pendingExport.current = null;
       setExportingKind(null);
     }
   };
@@ -752,7 +766,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
 
               <button
                 type="button"
-                disabled={exportingKind === "docx"}
+                disabled={exportingKind !== null}
                 onClick={() => void handlePaidExport("docx")}
                 className="min-h-[40px] rounded-lg bg-[#144A38] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#0F382A] disabled:opacity-60 transition-colors"
               >
@@ -763,7 +777,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
 
               <button
                 type="button"
-                disabled={exportingKind === "pdf"}
+                disabled={exportingKind !== null}
                 onClick={() => void handlePaidExport("pdf")}
                 className="min-h-[40px] rounded-lg border border-[#144A38] bg-[#EDF3F0] px-3.5 py-2 text-xs font-medium text-[#144A38] hover:bg-[#E2ECE7] disabled:opacity-60 transition-colors"
               >
