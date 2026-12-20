@@ -506,13 +506,14 @@ export function AtsResumeWorkspace() {
               <label className="block font-mono text-[11px] uppercase tracking-[0.08em] text-[#5C5A55] mb-2">
                 2. Target Role
               </label>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Target role">
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Target role">
                 {ROLE_OPTIONS.map((role) => {
                   const active = targetRole === role.id;
                   return (
                     <button
                       key={role.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setTargetRole(role.id)}
                       className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors ${
                         active

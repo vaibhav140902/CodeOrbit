@@ -25,7 +25,7 @@ interface ReferralSummary {
   untilNextBonus: number;
 }
 
-export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
+export function RoastUpload({ heroMode = false, active = true }: { heroMode?: boolean; active?: boolean }) {
   const { user, signInWithGoogle, signInWithGithub, signInWithEmail } = usePlatformAuth();
   const [emailOpen, setEmailOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -187,7 +187,7 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
 
   const formElement = (
     <>
-    {emailOpen && !user && (
+    {active && emailOpen && !user && (
       <form className="v2-panel p-6 mb-4 space-y-3" onSubmit={async event => {
         event.preventDefault();
         const form = event.currentTarget;
