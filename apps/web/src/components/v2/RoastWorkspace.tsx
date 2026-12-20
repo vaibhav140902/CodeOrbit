@@ -25,6 +25,61 @@ interface ReferralSummary {
   untilNextBonus: number;
 }
 
+// Keep the critique in the signed-in view. Only the numeric score goes into the local image.
+function ScoreCard({ score }: { score: number }) {
+  const [failed, setFailed] = useState(false);
+
+  function download(button: HTMLButtonElement) {
+    setFailed(false);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 630;
+    const ctx = canvas.getContext("2d");
+    if (!ctx || !Number.isFinite(score)) {
+      setFailed(true);
+      return;
+    }
+
+    ctx.fillStyle = "#142a24";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#c8d4ca";
+    ctx.font = "bold 40px sans-serif";
+    ctx.fillText("CodeOrbit  /  Quick PDF Roast", 600, 128);
+    ctx.fillStyle = "#fafbf8";
+    ctx.font = "bold 152px sans-serif";
+    ctx.fillText(Math.round(score) + "/100", 600, 362);
+    ctx.font = "36px sans-serif";
+    ctx.fillText("Resume critique score", 600, 478);
+
+    canvas.toBlob(blob => {
+      // Clear, logout or a change of owner can remove the result during PNG encoding.
+      if (!button.isConnected) return;
+      if (!blob) {
+        setFailed(true);
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.download = "codeorbit-score.png";
+      link.href = url;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }, "image/png");
+  }
+
+  return (
+    <>
+      <button type="button" className="v2-button secondary v2-btn-sm" onClick={event => download(event.currentTarget)}>
+        Download score-only card
+      </button>
+      {failed && <span role="alert">Could not create the score card. Please retry.</span>}
+    </>
+  );
+}
+
 export function RoastUpload({ heroMode = false, active = true }: { heroMode?: boolean; active?: boolean }) {
   const { user, signInWithGoogle, signInWithGithub, signInWithEmail } = usePlatformAuth();
   const [emailOpen, setEmailOpen] = useState(false);
@@ -119,10 +174,6 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
     }
   };
 
-  const cardUrl = result
-    ? `/api/v2-card?score=${encodeURIComponent(String(result.result.score))}&roleTag=${encodeURIComponent(result.result.roleTag)}&verdict=${encodeURIComponent(result.result.verdict)}&fix1=${encodeURIComponent(result.result.fixes[0] || "")}&fix2=${encodeURIComponent(result.result.fixes[1] || "")}`
-    : "";
-
   const referralUrl =
     typeof window !== "undefined" && referralStats?.handle
       ? `${window.location.origin}/roast?ref=${referralStats.handle}`
@@ -175,9 +226,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
       </div>
 
       <div className="v2-actions">
-        <a href={cardUrl} target="_blank" rel="noreferrer" className="v2-button secondary v2-btn-sm">
-          Open 1200x630 Redacted Card
-        </a>
+        <ScoreCard key={result.id} score={result.result.score} />
         <Link href="/readiness" className="v2-button v2-btn-sm">
           Verify GitHub &amp; DSA →
         </Link>

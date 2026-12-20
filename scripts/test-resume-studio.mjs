@@ -43,7 +43,7 @@ const { outputFiles } = await build({
             if (!body) return {};
             window.posts.push(path);
             return {id: "demo", cached: false, result: {
-              verdict: "Fictional feedback", roleTag: "Frontend", score: 60, rewrites: [], fixes: []
+              verdict: "Fictional feedback", roleTag: "Fictional role", score: 60, rewrites: [], fixes: ["Fictional fix"]
             }};
           }
         `,
@@ -56,6 +56,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 try {
   for (const width of [1280, 375]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const requests = [];
+    page.on("request", request => requests.push(request.url()));
     await page.route("**/*", route => route.fulfill({
       contentType: "text/html", body: "<!doctype html><body></body>",
     }));
@@ -111,12 +113,53 @@ try {
     await click("Roast my resume");
     await page.getByText("Fictional feedback").waitFor();
     assert.deepEqual(await page.evaluate(() => window.posts), ["roast"]);
+    const links = await page.locator("a[href]").evaluateAll(nodes => nodes.map(node => node.href));
+    const privateUrl = url => /v2-card|[?&](score|roleTag|verdict|fix1|fix2)=|Fictional(?:%20|\+)(role|feedback|fix)/i.test(url);
+    assert.equal(links.some(privateUrl), false, "Feedback must never appear in a link");
+    // The PNG must omit free-form model output even when it contains personal details.
+    await page.evaluate(() => {
+      window.drawnText = [];
+      const draw = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+        window.drawnText.push(text);
+        return draw.call(this, text, ...args);
+      };
+      window.fetch = () => { window.unexpectedFetch = true; return Promise.resolve(Response.json({})); };
+    });
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await click("Download score-only card");
+    const card = await download;
+    assert.equal(card.suggestedFilename(), "codeorbit-score.png");
+    assert.ok(card.url().startsWith("blob:"));
+    const chunks = [];
+    for await (const chunk of await card.createReadStream()) chunks.push(chunk);
+    const image = Buffer.concat(chunks);
+    assert.equal(image.toString("ascii", 1, 4), "PNG");
+    assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [1200, 630]);
+    const drawn = await page.evaluate(() => window.drawnText);
+    assert.ok(drawn.includes("60/100"));
+    assert.doesNotMatch(drawn.join(" "), /Fictional|Mira Demo|demo\.pdf/i);
+    assert.equal(await page.evaluate(() => Boolean(window.unexpectedFetch)), false);
+    assert.equal(requests.some(privateUrl), false);
+    assert.equal(page.url(), "https://studio.invalid/");
+    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+    // Simulate an account switch while a second image is still encoding.
+    await page.evaluate(() => {
+      HTMLCanvasElement.prototype.toBlob = callback => { window.finishCard = callback; };
+      HTMLAnchorElement.prototype.click = () => { window.lateDownload = true; };
+    });
+    await click("Download score-only card");
     await tab(/ATS CV/);
     assert.equal(await resume.inputValue(), fictional);
     await changeUser("second");
     await page.waitForFunction(() => document.querySelector("#ats-jd-input").value === "");
+    assert.equal(await page.evaluate(() => {
+      window.finishCard(new Blob(["fixture"]));
+      return Boolean(window.lateDownload);
+    }), false);
     assert.equal(await resume.count(), 0);
     assert.equal(await page.getByText("Fictional feedback").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Download score-only card", includeHidden: true }).count(), 0);
     await tab(/Quick PDF/);
     assert.equal(await upload.evaluate(el => el.files.length), 0);
     assert.equal(await page.locator("#roast-jd-input").count(), 0);

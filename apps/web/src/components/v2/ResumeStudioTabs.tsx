@@ -69,7 +69,7 @@ export function ResumeStudioTabs() {
         <p className="pb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-[#8A8780]">
           {tab === "tailor"
             ? "Overleaf LaTeX · Vector PDF · Workday DOCX"
-            : "English & Hinglish Critique · PII-Redacted Card"}
+            : "English & Hinglish Critique · Score-only card"}
         </p>
       </div>
 
