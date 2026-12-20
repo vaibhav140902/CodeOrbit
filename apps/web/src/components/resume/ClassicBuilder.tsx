@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { usePlatformAuth } from "@/lib/auth-context";
 import { ResumeDataSchema, type ResumeData } from "@/lib/resume/schema";
 import { ResumePreviewSheet } from "@/components/v2/ResumePreviewSheet";
@@ -33,7 +33,8 @@ function Editor({ clear }: { clear: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  // Cancel before a late response can download the previous viewer's draft.
+  useLayoutEffect(() => () => pending.current?.abort(), []);
 
   const skills = list(details.skills);
   const resume: ResumeData = {
@@ -212,13 +213,17 @@ function Editor({ clear }: { clear: () => void }) {
                 </section>
               );
             })}
-            <div className="flex flex-wrap gap-3">
-              <button className="v2-button" type="submit">{busy ? "Preparing PDF…" : "Download free Classic PDF"}</button>
-              <button className="v2-button ghost" type="button" onClick={() => {
-                if (window.confirm("Clear this draft? Your edits will be lost.")) clear();
-              }}>Clear draft</button>
-            </div>
           </fieldset>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button className="v2-button" type="submit" disabled={busy}>
+              {busy ? "Preparing PDF…" : "Download free Classic PDF"}
+            </button>
+            <button className="v2-button ghost" type="button" onClick={() => {
+              if (!window.confirm("Clear this draft? Your edits will be lost.")) return;
+              pending.current?.abort();
+              clear();
+            }}>Clear draft</button>
+          </div>
           {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
         </form>
         <aside aria-label="Resume preview" className="min-w-0 [overflow-wrap:anywhere] lg:sticky lg:top-24">

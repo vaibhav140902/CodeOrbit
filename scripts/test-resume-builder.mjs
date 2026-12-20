@@ -87,9 +87,44 @@ try {
     assert.equal(page.url(), origin + "/resume-builder");
     assert.equal(await page.evaluate(() => [localStorage, sessionStorage].some(storage =>
       JSON.stringify(storage).includes("Mira Demo"))), false);
+    // Hold a second download mid-response. A learner on a shared device
+    // must still be able to clear the form and prevent a late download.
+    await page.evaluate(() => {
+      const originalFetch = window.fetch;
+      window.fetch = (url, options) => {
+        if (url !== "/api/resume/classic") return originalFetch(url, options);
+        window.fetch = originalFetch;
+        window.pdfSignal = options.signal;
+        return new Promise(resolve => {
+          window.finishPdf = () => resolve(new Response("fictional late file", {
+            headers: { "Content-Type": "application/pdf" },
+          }));
+        });
+      };
+    });
+    await submit();
+    await page.getByRole("button", {name: "Preparing PDF…"}).waitFor();
+    const clear = page.getByRole("button", {name: "Clear draft"});
+    assert.equal(await clear.isEnabled(), true, "Clear unavailable during PDF generation");
+    page.once("dialog", dialog => dialog.dismiss());
+    await clear.click();
+    assert.equal(await page.evaluate(() => window.pdfSignal.aborted), false);
+    assert.equal(await field("Full name").inputValue(), "Mira Demo");
     page.once("dialog", dialog => dialog.accept());
     await click("Clear draft");
     await preview.getByText("Your first page").waitFor();
+    assert.equal(await field("Full name").inputValue(), "");
+    assert.equal(await page.evaluate(() => window.pdfSignal.aborted), true);
+    const lateDownload = await page.evaluate(async () => {
+      let clicked = false;
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = () => { clicked = true; };
+      window.finishPdf();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      HTMLAnchorElement.prototype.click = click;
+      return clicked;
+    });
+    assert.equal(lateDownload, false, "A cleared draft triggered a late download");
     await context.close();
     console.log("PASS guest builder, error recovery and real PDF at", width);
   }
