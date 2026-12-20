@@ -155,3 +155,65 @@ test("respect complete technology names and punctuation", async () => {
   });
   assert.equal(valid.cached, false);
 });
+
+const position = {
+  company: "Fictional Maple Works", role: "Software Intern", startDate: "Jan 2021", endDate: "May 2024",
+  bullets: ["Built library search."],
+};
+const withJob = {
+  ...input,
+  resumeText: input.resumeText + "\nExperience\nSoftware Intern at Fictional Maple Works | January 2021 – May 2024\nBuilt library search.",
+};
+
+for (const persistent of [false, true]) {
+  test("project-only CV rejects invented employment and can retry " + (persistent ? "with jobs" : "locally"), async () => {
+    const tailor = fixture(persistent, false, result => result.resume.experience.push(position));
+    await assert.rejects(tailor("mira", input), { status: 422 });
+    const retry = await tailor("mira", input);
+    assert.equal(retry.cached, false);
+    assert.equal(retry.resume.experience.length, 0);
+    assert.equal(retry.topFixes[0], "feedback-2");
+    assert.equal((await tailor("mira", input)).cached, true);
+  });
+}
+
+test("do not return invented employment from an earlier completed job", async () => {
+  const stale = sampleResult();
+  stale.resume.experience.push(position);
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", input), { status: 422 });
+});
+
+test("require employer, role and dates from the same position, even when the JD offers a match", async () => {
+  const source = {
+    ...withJob,
+    resumeText: withJob.resumeText + "\nFictional Oak Labs | Developer | Jun 2024 to Present",
+    jobDescription: input.jobDescription + " Developer at Fictional Oak Labs, Feb 2021 to Present.",
+  };
+  for (const change of [
+    { company: "Fictional Oak Labs" }, { role: "Developer" }, { startDate: "Feb 2021" },
+    { endDate: "Present" }, { location: "London" }, { startDate: "Jun 2024", endDate: "Present" },
+  ]) {
+    const tailor = fixture(false, false, result => result.resume.experience.push({ ...position, ...change }));
+    await assert.rejects(tailor("mira", source), { status: 422 });
+  }
+});
+
+test("allow source-backed experience including full month names, wrapped headers and ongoing roles", async () => {
+  const jobs = [position, {
+    ...position, company: "Fictional Oak Labs", role: "Developer", location: "Remote",
+    startDate: "Jun 2024", endDate: "Present",
+  }];
+  const source = { ...withJob, resumeText: withJob.resumeText + "\nFictional Oak Labs | Remote\nDeveloper | June 2024 to Present" };
+  const tailor = fixture(true, false, result => result.resume.experience.push(...jobs));
+  assert.equal((await tailor("mira", source)).resume.experience.length, 2);
+  assert.equal((await tailor("mira", source)).cached, true);
+});
+
+test("do not carry a date range into the next dated row", async () => {
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nDeveloper | Fictional Oak Labs | Jan 2021 to May 2024\nSoftware Intern | Fictional Maple Works | Jun 2024 to Present",
+  };
+  const tailor = fixture(false, false, result => result.resume.experience.push(position));
+  await assert.rejects(tailor("mira", source), { status: 422 });
+});

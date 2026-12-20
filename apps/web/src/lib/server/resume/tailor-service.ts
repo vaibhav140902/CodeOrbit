@@ -214,8 +214,57 @@ function evidenceText(text: string): string {
   return " " + (terms ?? []).join(" ") + " ";
 }
 
+// Treat an employment header as one claim. Finding its parts independently
+// would let the model move dates or roles between unrelated positions.
+function employmentText(text: string): string {
+  return evidenceText(text).trim().replace(
+    /\b(january|february|march|april|june|july|august|sept|september|october|november|december)(?= \d{4}\b)/g,
+    month => month.slice(0, 3)
+  );
+}
+
+function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]["experience"]): void {
+  if (!jobs.length) return;
+  // Keep wrapped headings together but never join adjacent dated entries.
+  const lines = source.split(/[\r\n]+/).map(employmentText).filter(Boolean);
+  const dated = (line: string) => /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line);
+  const resume = " " + lines.map((line, i) =>
+    i > 0 && dated(lines[i - 1]) && dated(line) ? "| " + line : line
+  ).join(" ") + " ";
+
+  // Try common PDF reading orders with at most four contiguous fields.
+  // Match literal whole terms, never a pattern built from model output.
+  function matches(prefix: string, remaining: string[]): boolean {
+    if (!resume.includes(prefix)) return false;
+    if (!remaining.length) return true;
+    return remaining.some((field, index) =>
+      matches(prefix + field + " ", remaining.filter((_, i) => i !== index))
+    );
+  }
+
+  for (const job of jobs) {
+    const company = employmentText(job.company);
+    const role = employmentText(job.role);
+    const start = employmentText(job.startDate);
+    const end = employmentText(job.endDate);
+    const location = job.location ? employmentText(job.location) : "";
+    const dates = [start + " " + end, start + " to " + end];
+
+    const supported = company && role && start && end && (!job.location || location)
+      && dates.some(range => {
+        const extra = location ? [location] : [];
+        return matches(" ", [role, company, range, ...extra])
+          || matches(" ", [role + " at " + company, range, ...extra]);
+      });
+    if (!supported) {
+      throw new V2Error("Could not verify a work experience entry against your submitted resume.", 422);
+    }
+  }
+}
+
 function assertTailorEvidence(input: TailorRequest, data: TailorResponse): void {
   validateZeroHallucination(input.resumeText, data);
+  assertEmploymentEvidence(input.resumeText, data.resume.experience);
   const source = evidenceText(input.resumeText);
   const jd = evidenceText(input.jobDescription);
   const claims = [
@@ -270,8 +319,9 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     `You are an uncompromising Indian tech ATS resume engineer tailoring a candidate's CV for a "${roleLabel}" opening.`,
     "HARD RULES (violating any rule invalidates the output):",
     "1. ZERO HALLUCINATION: NEVER invent metrics, percentages, latencies, revenue figures, user counts, employers, projects, degrees, or dates absent from RESUME_DATA.",
+    "1a. For experience, copy the role, company, location and both dates from a single employment heading in RESUME_DATA. Preserve date precision. Never turn projects or education into jobs. Use experience: [] when there is no supported employment.",
     "2. ACTION VERBS & ALIGNMENT: Strengthen bullet phrasing using crisp engineering action verbs and incorporate terminology from JOB_DESCRIPTION ONLY where truthful to RESUME_DATA.",
-    "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, dates formatted as 'Mon YYYY' (or 'Present'), copy skill items and project technologies verbatim from RESUME_DATA. No minimum skill count beyond the schema. Keep missing skills out of all resume fields.",
+    "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, copy skill items and project technologies verbatim from RESUME_DATA. No minimum skill count beyond the schema. Keep missing skills out of all resume fields.",
     "4. STANDARD ATS HEADINGS ONLY: Structured into header, optional summary, education, experience, projects, skills, and optional achievements. No photo, DOB, or full street address in header.",
     "5. SCORING: Compute realistic atsScoreBefore (0..100) and atsScoreAfter (0..100, >= atsScoreBefore unless resume lacks basics), list matchedKeywords copied verbatim from both resume and JD, missingKeywords present in JD but absent from resume, and up to 6 concise topFixes.",
     "",
