@@ -19,6 +19,7 @@ const { outputFiles } = await build({
         if (opts.method === "POST") {
           window.posts.push(url);
           window.submitted = JSON.parse(opts.body);
+          if (window.expired) return Response.json({message: "Expired"}, {status:401});
           if (window.acceptRetry) return Response.json({
             resume: {header: {fullName: "Mira Demo"}}, cached: false,
             atsScoreBefore: 40, atsScoreAfter: 60, topFixes: ["Fictional retry result"],
@@ -29,7 +30,10 @@ const { outputFiles } = await build({
         return Response.json({});
       };
       window.changeUser = uid => {
-        window.viewer = uid ? {uid, getIdToken: async () => "fixture"} : null;
+        window.viewer = uid ? {uid, getIdToken: async () => {
+          if (window.tokenExpired) throw {code: "auth/user-token-expired"};
+          return "fixture";
+        }} : null;
         root.render(<StrictMode><ResumeStudioTabs /></StrictMode>);
       };
       window.changeUser(null);
@@ -38,11 +42,22 @@ const { outputFiles } = await build({
   plugins: [{
     name: "fixtures",
     setup(builder) {
-      builder.onResolve({ filter: /^(?:@\/lib\/|next\/link|\.\/ResumePreviewSheet)/ },
+      builder.onResolve({ filter: /^(?:firebase\/auth|@\/lib\/|next\/link|\.\/ResumePreviewSheet)/ },
         () => ({ path: "fixtures", namespace: "test" }));
       builder.onLoad({ filter: /.*/, namespace: "test" }, () => ({
         contents: `
           export default "a";
+          export class GoogleAuthProvider {}
+          export class GithubAuthProvider {}
+          export const EmailAuthProvider = {credential: () => ({})};
+          export async function reauthenticateWithCredential(user) {
+            window.tokenExpired = false;
+            return {user};
+          }
+          export async function reauthenticateWithPopup(user, provider) {
+            if (provider instanceof GoogleAuthProvider) throw new Error("Cancelled");
+            return new Promise(resolve => { window.finishRecovery = () => resolve({user}); });
+          }
           export const usePlatformAuth = () => ({
             user: window.viewer,
             signInWithGoogle: async () => { throw new Error("Cancelled"); },
@@ -253,6 +268,75 @@ try {
     await tab(/Quick PDF/);
     await page.getByRole("button", {name:"Roast my resume"}).waitFor();
     assert.equal(await page.evaluate(() => window.posts.length), 4);
+    // A rejected session can still have a viewer. Only an explicit, matching
+    // reauthentication may resume the draft, even if the API rejects it twice.
+    await tab(/ATS CV/);
+    await click("Paste / edit text");
+    await resume.fill(fictional);
+    await jd.fill("e".repeat(40));
+    await click("Frontend");
+    await page.evaluate(() => { window.expired = true; });
+    await click("Generate ATS Resume");
+    const expired = page.getByRole("alert").filter({ hasText: /session expired/i });
+    await expired.waitFor({timeout: 3000});
+    await click("Continue with Google");
+    await page.getByText(/Sign-in did not finish/).waitFor();
+    await click("Sign in with email");
+    await click("Cancel");
+    assert.equal(await resume.inputValue(), fictional);
+    assert.equal(await jd.inputValue(), "e".repeat(40));
+    assert.equal(await page.evaluate(() => window.posts.length), 5);
+
+    const recover = async () => {
+      await page.evaluate(() => { delete window.finishRecovery; });
+      await click("Continue with GitHub");
+      await page.waitForFunction(() => typeof window.finishRecovery === "function");
+    };
+    await recover();
+    await page.evaluate(() => window.finishRecovery());
+    await expired.waitFor();
+    await changeUser("after-clear");
+    await tab(/Quick PDF/);
+    await tab(/ATS CV/);
+    await expired.waitFor();
+    assert.equal(await page.evaluate(() => window.posts.length), 6);
+
+    await recover();
+    await tab(/Quick PDF/);
+    await page.evaluate(() => { window.expired = false; window.finishRecovery(); });
+    await tab(/ATS CV/);
+    await page.getByText("Fictional retry result").waitFor();
+    await changeUser("after-clear");
+    assert.equal(await page.evaluate(() => window.posts.length), 7);
+    assert.deepEqual(await page.evaluate(() => window.submitted), {
+      targetRole: "frontend", resumeText: fictional, jobDescription: "e".repeat(40),
+    });
+
+    await page.evaluate(() => { window.expired = true; });
+    await click("Generate ATS Resume");
+    await expired.waitFor();
+    assert.equal(await page.getByText("Fictional retry result").count(), 0);
+    await recover();
+    await changeUser("different");
+    await page.waitForFunction(() => document.querySelector("#ats-jd-input").value === "");
+    await page.evaluate(() => window.finishRecovery());
+    await click("Paste / edit text");
+    assert.equal(await resume.inputValue(), "");
+    assert.equal(await page.evaluate(() => window.posts.length), 8);
+
+    // The SDK can also reject the token before a request reaches the API.
+    await page.evaluate(() => { window.expired = false; window.tokenExpired = true; });
+    await resume.fill(fictional);
+    await jd.fill("f".repeat(40));
+    await click("Generate ATS Resume");
+    await expired.waitFor();
+    assert.equal(await page.evaluate(() => window.posts.length), 8);
+    await click("Sign in with email");
+    await page.getByLabel("Email", {exact:true}).fill("fixture@example.invalid");
+    await page.getByLabel("Password", {exact:true}).fill("fictional-only");
+    await click("Sign in");
+    await page.getByText("Fictional retry result").waitFor();
+    assert.equal(await page.evaluate(() => window.posts.length), 9);
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
     assert.equal(page.url(), "https://studio.invalid/");
     await page.close();

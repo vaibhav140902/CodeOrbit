@@ -83,7 +83,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   const [copiedLatex, setCopiedLatex] = useState<boolean>(false);
 
   const [upgradeOpen, setUpgradeOpen] = useState<boolean>(false);
-  const [signInPrompt, setSignInPrompt] = useState<boolean>(false);
+  const [signInPrompt, setSignInPrompt] = useState<"guest" | "expired" | null>(null);
   const [checkoutBusyPlan, setCheckoutBusyPlan] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
@@ -169,12 +169,19 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
     }
   };
 
+  function requestReauthentication() {
+    setTailorResult(null);
+    setEntitlement(null);
+    setSignInPrompt("expired");
+    setErrorMessage("Your session expired. Sign in again with the same account to retry this draft.");
+  }
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (login.intent.current || generating || extracting) return;
     setErrorMessage("");
     setStatusMessage("");
-    setSignInPrompt(false);
+    setSignInPrompt(null);
 
     if (resumeText.trim().length < 80) {
       setErrorMessage("Upload a text-based PDF/DOCX or paste at least 80 characters of your resume.");
@@ -185,7 +192,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       return;
     }
     if (!user) {
-      setSignInPrompt(true);
+      setSignInPrompt("guest");
       return;
     }
 
@@ -207,7 +214,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       const data = (await res.json().catch(() => ({}))) as TailorApiPayload & { message?: string };
 
       if (res.status === 401) {
-        setSignInPrompt(true);
+        requestReauthentication();
         return;
       }
       if (res.status === 402) {
@@ -232,6 +239,11 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
           : "ATS resume structured and verified against your source text."
       );
     } catch (err) {
+      if (err && typeof err === "object" && "code" in err &&
+          (err.code === "auth/user-token-expired" || err.code === "auth/invalid-user-token")) {
+        requestReauthentication();
+        return;
+      }
       setErrorMessage(err instanceof Error ? err.message : "Resume tailoring failed.");
     } finally {
       setGenerating(false);
@@ -577,7 +589,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
               </p>
             )}
           </form>
-          {active && signInPrompt && (!user || login.pending) && login.controls}
+          {active && signInPrompt && (signInPrompt === "expired" || !user || login.pending) && login.controls}
 
           {/* Compact Score Delta & Keyword Audit */}
           <div className="bg-white border border-[#E6E3DC] rounded-2xl p-5 sm:p-6 space-y-4">

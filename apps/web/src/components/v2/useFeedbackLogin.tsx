@@ -1,6 +1,10 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  EmailAuthProvider, GithubAuthProvider, GoogleAuthProvider,
+  reauthenticateWithCredential, reauthenticateWithPopup,
+} from "firebase/auth";
 import { usePlatformAuth } from "@/lib/auth-context";
 
 const LoginLock = createContext<{ current: boolean } | null>(null);
@@ -21,7 +25,23 @@ export function useFeedbackLogin(setError: (message: string) => void) {
   const [emailOpen, setEmailOpen] = useState(false);
   const pending = phase !== "idle";
 
-  async function begin(signIn: () => Promise<void>) {
+  // A 401 can leave the original viewer mounted. Reauthenticate that user
+  // instead of signing a different account into a draft that already has an owner.
+  function google() {
+    return user ? reauthenticateWithPopup(user, new GoogleAuthProvider()) : signInWithGoogle();
+  }
+
+  function github() {
+    return user ? reauthenticateWithPopup(user, new GithubAuthProvider()) : signInWithGithub();
+  }
+
+  function emailLogin(email: string, password: string) {
+    return user
+      ? reauthenticateWithCredential(user, EmailAuthProvider.credential(email, password))
+      : signInWithEmail(email, password);
+  }
+
+  async function begin(signIn: () => Promise<unknown>) {
     if (lock.current) {
       setError("Finish the current sign-in before starting another.");
       return;
@@ -54,12 +74,15 @@ export function useFeedbackLogin(setError: (message: string) => void) {
 
   const controls = (
     <div className="v2-panel space-y-3 p-4">
-      <p className="text-sm">Sign in once to submit this draft for feedback. Your free allowance applies.</p>
+      <p className="text-sm">
+        {user ? "Use the same account to retry. Switching accounts clears this draft."
+          : "Sign in once to submit this draft for feedback. Your free allowance applies."}
+      </p>
       {pending ? <p role="status">Finishing sign-in…</p> : emailOpen ? (
         <form className="space-y-3" onSubmit={event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
-          void begin(() => signInWithEmail(String(fields.get("email")).trim(), String(fields.get("password"))));
+          void begin(() => emailLogin(String(fields.get("email")).trim(), String(fields.get("password"))));
         }}>
           <label className="block">Email<input className="v2-input" type="email" name="email" autoComplete="username" required /></label>
           <label className="block">Password<input className="v2-input" type="password" name="password" autoComplete="current-password" required /></label>
@@ -68,10 +91,10 @@ export function useFeedbackLogin(setError: (message: string) => void) {
         </form>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button type="button" className="v2-button secondary v2-btn-sm" onClick={() => void begin(signInWithGoogle)}>
+          <button type="button" className="v2-button secondary v2-btn-sm" onClick={() => void begin(google)}>
             Continue with Google
           </button>
-          <button type="button" className="v2-button secondary v2-btn-sm" onClick={() => void begin(signInWithGithub)}>
+          <button type="button" className="v2-button secondary v2-btn-sm" onClick={() => void begin(github)}>
             Continue with GitHub
           </button>
           <button type="button" className="underline sm:col-span-2" onClick={() => setEmailOpen(true)}>Sign in with email</button>
