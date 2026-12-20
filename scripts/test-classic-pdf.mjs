@@ -1,0 +1,85 @@
+// Start the local web app first, then run node scripts/test-classic-pdf.mjs [port].
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import { PDFParse } from "pdf-parse";
+
+const port = Number(process.argv[2] ?? 3001);
+assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+const url = "http://127.0.0.1:" + port + "/api/resume/classic";
+const resume = {
+  header: { fullName: "Zoë García", email: "demo@example.invalid", portfolio: "https://example.invalid" },
+  summary: "Java developer – Café library project",
+  skills: [{ category: "Languages", items: ["Java", "SQL"] }],
+  experience: [], education: [], projects: [],
+};
+const payload = { template: "classic", resume };
+
+async function post(body, status, type = "application/json") {
+  const response = await fetch(url, {
+    method: "POST", body, duplex: "half", redirect: "error", headers: { "Content-Type": type },
+  });
+  assert.equal(response.status, status);
+  assert.match(response.headers.get("cache-control"), /private, no-store/);
+  if (status !== 200) {
+    const json = await response.json();
+    assert.deepEqual(Object.keys(json), ["message"]);
+    assert.equal(typeof json.message, "string");
+    assert.doesNotMatch(json.message, /García|demo@example/);
+    return;
+  }
+  assert.equal(response.headers.get("content-type"), "application/pdf");
+  assert.match(response.headers.get("content-disposition"), /^attachment; filename="resume-classic.pdf"$/);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  assert.equal(Buffer.from(bytes.subarray(0, 5)).toString(), "%PDF-");
+  const parser = new PDFParse({ data: bytes });
+  try {
+    const parsed = await parser.getText();
+    assert.match(parsed.text, /Zoë García/);
+    assert.match(parsed.text, /Java, SQL/);
+    assert.doesNotMatch(parsed.text, /EXPERIENCE|watermark|upgrade|codeorbit/i);
+    return parsed;
+  } finally {
+    await parser.destroy();
+  }
+}
+
+await post("{}", 415, "text/plain");
+await post("{", 400);
+for (const invalid of [
+  { resume }, { ...payload, template: "boxed" }, { ...payload, template: "editorial" },
+  { ...payload, extra: true }, { ...payload, resume: { ...resume, skills: [] } },
+  { ...payload, resume: { ...resume, header: { ...resume.header, extra: "invalid" } } },
+  { ...payload, resume: { ...resume, summary: "x".repeat(341) } },
+  { ...payload, resume: { ...resume, projects: [
+    { name: "Library", techStack: ["Java"], bullets: ["Made a catalog"], liveUrl: "data:text/plain,invalid" },
+  ] } },
+]) await post(JSON.stringify(invalid), 400);
+
+for (const portfolio of ["javascript:void(0)", "file:///demo", "https://user@example.invalid", "//example.invalid"]) {
+  await post(JSON.stringify({ ...payload, resume: { ...resume, header: { ...resume.header, portfolio } } }), 400);
+}
+await post(JSON.stringify({ ...payload, resume: { ...resume, summary: "नमस्ते" } }), 422);
+const body = JSON.stringify(payload);
+const exact = body + " ".repeat(65536 - Buffer.byteLength(body));
+await post(exact + " ", 413);
+await post(Readable.from([Buffer.from(exact), Buffer.from(" ")]), 413);
+const first = await post(exact, 200);
+assert.match(first.text, /Café library project/);
+assert.equal(first.total, 1);
+
+const projects = Array.from({ length: 6 }, (_, i) => ({
+  name: "Portfolio " + i, techStack: ["Java"], repoUrl: "https://example.invalid/repo",
+  bullets: Array.from({ length: 6 }, (_, j) =>
+    "Entry " + i + "-" + j + " " + "Designed a Java catalog for fictional library records. ".repeat(5)),
+}));
+const updated = await post(JSON.stringify({
+  ...payload, resume: { ...resume, summary: "Revised draft", projects, achievements: ["Final entry"] },
+}), 200);
+assert.ok(updated.total > 1);
+assert.match(updated.text, /Revised draft/);
+assert.doesNotMatch(updated.text, /Café library project/);
+assert.match(updated.text, /Final entry/);
+for (let i = 0; i < 6; i++) {
+  for (let j = 0; j < 6; j++) assert.ok(updated.text.includes("Entry " + i + "-" + j));
+}
+console.log("PASS Classic guest HTTP validation, byte limits, edits and selectable PDF pages:", updated.total);
