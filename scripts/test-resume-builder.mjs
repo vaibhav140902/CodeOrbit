@@ -52,6 +52,30 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(requests.length, 0);
 
+    // A rejected link must be easy to find without uploading the draft.
+    const links = page.getByText("Profile links", { exact: true });
+    await links.click();
+    await field("Portfolio URL").fill("example.invalid/portfolio");
+    await links.click();
+    await submit();
+    assert.equal(await field("Portfolio URL").isVisible(), true, "Native URL validation left the field hidden");
+    assert.equal(requests.length, 0);
+    await field("Portfolio URL").fill("ftp://example.invalid/portfolio");
+    await links.click();
+    await submit();
+    await page.getByRole("alert").waitFor();
+    assert.equal(requests.length, 0, "Invalid profile link sent the draft");
+    assert.equal(await field("Portfolio URL").isVisible(), true);
+    assert.equal(await field("Portfolio URL").evaluate(input => input === document.activeElement), true);
+    await field("Portfolio URL").fill("https://example.invalid/portfolio");
+    await field("Project URL").fill("ftp://example.invalid/library");
+    await submit();
+    await page.getByRole("alert").waitFor();
+    assert.equal(requests.length, 0, "Invalid project link sent the draft");
+    assert.equal(await field("Project URL").evaluate(input => input === document.activeElement), true);
+    await field("Project URL").fill("https://example.invalid/library");
+    assert.equal(await page.getByRole("alert").count(), 0);
+
     // Exercise an actual renderer limitation, then correct the draft and download it.
     await field("Summary").fill("नमस्ते");
     await submit();
@@ -67,7 +91,7 @@ try {
     const pdf = new PDFParse({data: new Uint8Array(Buffer.concat(chunks))});
     try {
       const {text} = await pdf.getText();
-      for (const value of ["Mira Demo", "Fictional University", "Revised draft", "Library catalog", "Java", "SQL", "example.invalid/library"]) {
+      for (const value of ["Mira Demo", "Fictional University", "Revised draft", "Library catalog", "Java", "SQL", "example.invalid/library", "example.invalid/portfolio"]) {
         assert.ok(text.includes(value), "Missing expected fictional field in PDF");
       }
       assert.doesNotMatch(text, /Deleted example|Earlier draft|Candidate Name|EXPERIENCE/i);

@@ -16,6 +16,23 @@ const sections = {
 };
 const list = (text = "", separator = ",") => text.split(separator).map(s => s.trim()).filter(Boolean);
 
+// Match the Classic endpoint before sending any draft with an unsupported link.
+function validClassicLink(value: string) {
+  if (!value) return true;
+  if (!/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function revealLink(input: HTMLInputElement) {
+  const panel = input.closest("details");
+  if (panel) panel.open = true;
+}
+
 export function ClassicBuilder() {
   const { user } = usePlatformAuth();
   const uid = user?.uid ?? null;
@@ -31,6 +48,7 @@ function Editor({ clear }: { clear: () => void }) {
   const [details, setDetails] = useState<Fields>({});
   const [rows, setRows] = useState<Record<Group, Fields[]>>({ education: [], projects: [], experience: [] });
   const [error, setError] = useState("");
+  const [invalidLink, setInvalidLink] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   // Cancel before a late response can download the previous viewer's draft.
@@ -60,6 +78,7 @@ function Editor({ clear }: { clear: () => void }) {
   };
 
   function changeRows(group: Group, next: Fields[]) {
+    if (group === "projects" && next.length < rows.projects.length) setInvalidLink("");
     setRows(previous => ({ ...previous, [group]: next }));
     setError("");
   }
@@ -67,10 +86,13 @@ function Editor({ clear }: { clear: () => void }) {
   function field(name: string, label: string, maxLength: number, required = false,
     type: "text" | "email" | "url" | "tel" | "textarea" = "text", group?: Group, index = 0) {
     const row = group ? rows[group][index] : details;
+    const linkId = type === "url" ? "classic-" + name + "-" + index : undefined;
+    const showLinkError = linkId === invalidLink;
     const props = {
       value: row[name] ?? "", maxLength, required, className: "v2-field mt-1.5",
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const next = { ...row, [name]: e.target.value };
+        if (showLinkError) setInvalidLink("");
         if (group) changeRows(group, rows[group].map((item, i) => i === index ? next : item));
         else setDetails(next);
         setError("");
@@ -79,7 +101,17 @@ function Editor({ clear }: { clear: () => void }) {
     return (
       <label className="block min-w-0 text-sm font-medium">
         {label}{required && <span aria-hidden="true"> *</span>}
-        {type === "textarea" ? <textarea {...props} rows={4} /> : <input {...props} type={type} />}
+        {type === "textarea" ? <textarea {...props} rows={4} /> : (
+          <input {...props} type={type} id={linkId}
+            onInvalid={linkId ? e => revealLink(e.currentTarget) : undefined}
+            aria-invalid={showLinkError || undefined}
+            aria-describedby={showLinkError ? "classic-link-error" : undefined} />
+        )}
+        {showLinkError && (
+          <span id="classic-link-error" role="alert" className="block text-sm text-red-800">
+            Use a full HTTP or HTTPS link without spaces or sign-in details, or leave this field blank.
+          </span>
+        )}
       </label>
     );
   }
@@ -88,6 +120,13 @@ function Editor({ clear }: { clear: () => void }) {
     event.preventDefault();
     if (pending.current) return;
     setError("");
+    for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>('input[type="url"]')) {
+      if (validClassicLink(input.value.trim())) continue;
+      revealLink(input);
+      setInvalidLink(input.id);
+      input.focus();
+      return;
+    }
     const parsed = ResumeDataSchema.safeParse(resume);
     if (!parsed.success) {
       const section = parsed.error.issues[0]?.path[0];
