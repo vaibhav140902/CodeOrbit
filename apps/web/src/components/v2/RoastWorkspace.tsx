@@ -26,20 +26,20 @@ interface ReferralSummary {
 }
 
 export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
-  const { user, signInWithGoogle, signInWithGithub } = usePlatformAuth();
+  const { user, signInWithGoogle, signInWithGithub, signInWithEmail } = usePlatformAuth();
+  const [emailOpen, setEmailOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [locale, setLocale] = useState<"en" | "hinglish">("en");
   const [showJd, setShowJd] = useState(false);
   const [jd, setJd] = useState("");
-  const [token, setToken] = useState("");
   const [stage, setStage] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [refCode, setRefCode] = useState<string | null>(null);
   const [referralStats, setReferralStats] = useState<ReferralSummary | null>(null);
-  const [result, setResult] = useState<{ id: string; result: RoastResult; cached: boolean } | null>(null);
+  const [response, setResult] = useState<{ owner: string; id: string; result: RoastResult; cached: boolean } | null>(null);
 
-  const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
+  const result = user && response?.owner === user.uid ? response : null;
 
   useEffect(() => {
     setRefCode(captureReferralFromWindow());
@@ -54,39 +54,8 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
   }, [user, result]);
 
   useEffect(() => {
-    if (user || !siteKey) return;
-    let cancelled = false;
-    const scriptId = "co-turnstile-js";
-    const mount = () => {
-      if (cancelled || !window.turnstile) return;
-      const box = document.getElementById("co-turnstile-box");
-      if (!box) return;
-      box.innerHTML = "";
-      window.turnstile.render(box, {
-        sitekey: siteKey,
-        action: "roast",
-        callback: (tok: string) => setToken(tok),
-      });
-    };
-    if (window.turnstile) {
-      mount();
-      return;
-    }
-    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
-    if (!script) {
-      script = document.createElement("script");
-      script.id = scriptId;
-      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js";
-      script.async = true;
-      script.defer = true;
-      document.body.appendChild(script);
-    }
-    script.addEventListener("load", mount);
-    return () => {
-      cancelled = true;
-      script?.removeEventListener("load", mount);
-    };
-  }, [siteKey, user]);
+    setResult(previous => previous?.owner === user?.uid ? previous : null);
+  }, [user?.uid]);
 
   const validateFile = (candidate: File | null) => {
     setError("");
@@ -109,8 +78,12 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
       setError("Select or drop your PDF resume first.");
       return;
     }
-    if (showJd && jd.trim().length > 0 && !user) {
-      setError("Sign in with Google or GitHub below to unlock your 1 Free JD Match.");
+    if (!user) {
+      setError("Sign in to get feedback on your resume.");
+      return;
+    }
+    if (showJd && jd.trim() && jd.trim().length < 40) {
+      setError("Enter at least 40 characters for a job match or leave it blank.");
       return;
     }
 
@@ -130,7 +103,6 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
       const form = new FormData();
       form.append("file", file);
       form.append("locale", locale);
-      form.append("token", token);
       if (showJd && jd.trim().length >= 40) {
         form.append("jd", jd.trim());
       }
@@ -138,7 +110,7 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
         form.append("ref", refCode);
       }
       const data = await v2Request<{ id: string; result: RoastResult; cached: boolean }>("roast", form);
-      setResult(data);
+      setResult({ ...data, owner: user.uid });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not assess resume.");
     } finally {
@@ -214,6 +186,26 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
   ) : null;
 
   const formElement = (
+    <>
+    {emailOpen && !user && (
+      <form className="v2-panel p-6 mb-4 space-y-3" onSubmit={async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fields = new FormData(form);
+        setError("");
+        try {
+          await signInWithEmail(String(fields.get("email")).trim(), String(fields.get("password")));
+          setEmailOpen(false);
+        } catch {
+          setError("Sign-in failed. Check your email and password and try again.");
+        }
+      }}>
+        <label className="block">Email<input className="v2-input" type="email" name="email" autoComplete="username" required /></label>
+        <label className="block">Password<input className="v2-input" type="password" name="password" autoComplete="current-password" required /></label>
+        <button className="v2-button accent" type="submit">Sign in</button>
+        <button className="v2-button secondary" type="button" onClick={() => setEmailOpen(false)}>Cancel</button>
+      </form>
+    )}
     <form onSubmit={handleSubmit} className="v2-panel p-6 sm:p-7">
       <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
         <div>
@@ -221,7 +213,7 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
             Upload your resume PDF
           </h2>
           <p className="mt-1 mb-0 text-sm text-[#5C5A55]">
-            Roast #1 is free without an account. Sign in to unlock Roast #2 + 1 Free JD Match.
+            {user ? "Choose a PDF to get feedback." : "Select a PDF, then sign in to get personalized feedback."}
           </p>
         </div>
         <div className="v2-segmented" role="group" aria-label="Roast feedback language">
@@ -291,7 +283,6 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
         </div>
       )}
 
-      {!user && siteKey && <div id="co-turnstile-box" className="mt-4" />}
 
       {refCode && (
         <div className="v2-status mb-0">
@@ -303,9 +294,11 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
       {stage && <div className="v2-status" aria-live="polite">{stage}</div>}
 
       <div className="mt-5 space-y-3">
-        <button type="submit" className="v2-button accent w-full" disabled={Boolean(stage)}>
-          {stage ? "Analyzing PDF..." : "Roast my resume"}
-        </button>
+        {user && (
+          <button type="submit" className="v2-button accent w-full" disabled={Boolean(stage)}>
+            {stage ? "Analyzing PDF..." : "Roast my resume"}
+          </button>
+        )}
         {!user && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
@@ -322,6 +315,7 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
             >
               Continue with GitHub
             </button>
+            <button type="button" className="underline sm:col-span-2" onClick={() => setEmailOpen(true)}>Sign in with email</button>
           </div>
         )}
       </div>
@@ -332,6 +326,7 @@ export function RoastUpload({ heroMode = false }: { heroMode?: boolean }) {
         </div>
       )}
     </form>
+    </>
   );
 
   if (heroMode) {
