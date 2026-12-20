@@ -225,20 +225,22 @@ function employmentText(text: string): string {
 
 function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]["experience"]): void {
   if (!jobs.length) return;
-  // Keep wrapped headings together but never join adjacent dated entries.
   const lines = source.split(/[\r\n]+/).map(employmentText).filter(Boolean);
-  const dated = (line: string) => /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line);
-  const resume = " " + lines.map((line, i) =>
-    i > 0 && dated(lines[i - 1]) && dated(line) ? "| " + line : line
+  // Date-first and interleaved fields are safe to consider only within one
+  // row. A range on a separate line closes the preceding wrapped heading.
+  const inline = " " + lines.filter(line =>
+    (line.match(/\b(?:\d{4}|present|current|now)\b/g) ?? []).length <= 2
+  ).join(" | ") + " ";
+  const wrapped = " " + lines.map(line =>
+    /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line) ? line + " |" : line
   ).join(" ") + " ";
 
-  // Try common PDF reading orders with at most four contiguous fields.
-  // Match literal whole terms, never a pattern built from model output.
-  function matches(prefix: string, remaining: string[]): boolean {
-    if (!resume.includes(prefix)) return false;
-    if (!remaining.length) return true;
+  // Try at most four contiguous fields. Require wrapped ranges to end at the row boundary.
+  function matches(text: string, prefix: string, remaining: string[], suffix = ""): boolean {
+    if (!text.includes(prefix)) return false;
+    if (!remaining.length) return text.includes(prefix + suffix);
     return remaining.some((field, index) =>
-      matches(prefix + field + " ", remaining.filter((_, i) => i !== index))
+      matches(text, prefix + field + " ", remaining.filter((_, i) => i !== index), suffix)
     );
   }
 
@@ -253,8 +255,9 @@ function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]
     const supported = company && role && start && end && (!job.location || location)
       && dates.some(range => {
         const extra = location ? [location] : [];
-        return matches(" ", [role, company, range, ...extra])
-          || matches(" ", [role + " at " + company, range, ...extra]);
+        return [[role, company, ...extra], [role + " at " + company, ...extra]].some(fields =>
+          matches(inline, " ", [...fields, range]) || matches(wrapped, " ", fields, range + " |")
+        );
       });
     if (!supported) {
       throw new V2Error("Could not verify a work experience entry against your submitted resume.", 422);

@@ -217,3 +217,57 @@ test("do not carry a date range into the next dated row", async () => {
   const tailor = fixture(false, false, result => result.resume.experience.push(position));
   await assert.rejects(tailor("mira", source), { status: 422 });
 });
+
+const earlier = { ...position, startDate: "Jul 2020", endDate: "Dec 2020" };
+const wrapped = {
+  ...input,
+  resumeText: input.resumeText + "\nExperience\nDeveloper | Fictional Oak Labs | Jan 2021 – May 2024\nSoftware Intern | Fictional Maple Works\nJul 2020 – Dec 2020",
+};
+
+for (const persistent of [false, true]) {
+  test("wrapped position cannot inherit preceding dates " + (persistent ? "with jobs" : "locally"), async () => {
+    const tailor = fixture(persistent, false, result => result.resume.experience.push(position));
+    await assert.rejects(tailor("mira", wrapped), { status: 422 });
+    const retry = await tailor("mira", wrapped);
+    assert.equal(retry.cached, false);
+    assert.equal(retry.topFixes[0], "feedback-2");
+    assert.equal((await tailor("mira", wrapped)).cached, true);
+  });
+}
+
+test("recheck wrapped employment dates on completed jobs", async () => {
+  const stale = sampleResult();
+  stale.resume.experience.push(position);
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", wrapped), { status: 422 });
+});
+
+test("allow each position's own dates on wrapped, inline and date-first headings", async () => {
+  const first = { ...position, role: "Developer", company: "Fictional Oak Labs" };
+  for (const resumeText of [
+    wrapped.resumeText,
+    wrapped.resumeText.replace("Works\nJul", "Works | Jul"),
+    wrapped.resumeText.replace("Software Intern | Fictional Maple Works\nJul 2020 – Dec 2020",
+      "Jul 2020 – Dec 2020 | Software Intern | Fictional Maple Works"),
+  ]) {
+    const tailor = fixture(false, false, result => result.resume.experience.push(first, earlier));
+    const result = await tailor("mira", { ...input, resumeText });
+    assert.equal(result.resume.experience[1].startDate, "Jul 2020");
+  }
+});
+
+test("a separate date line belongs to the preceding job, not the next heading", async () => {
+  const source = { ...wrapped, resumeText: wrapped.resumeText.replace("Labs | Jan", "Labs\nJan") };
+  const wrong = fixture(false, false, result => result.resume.experience.push(position));
+  await assert.rejects(wrong("mira", source), { status: 422 });
+  const correct = fixture(false, false, result => result.resume.experience.push(earlier));
+  assert.equal((await correct("mira", source)).resume.experience[0].startDate, earlier.startDate);
+});
+
+test("an undated heading cannot take the next job's leading dates", async () => {
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nSoftware Intern | Fictional Maple Works\nJan 2021 – May 2024 | Developer | Fictional Oak Labs",
+  };
+  const wrong = fixture(false, false, result => result.resume.experience.push(position));
+  await assert.rejects(wrong("mira", source), { status: 422 });
+});
