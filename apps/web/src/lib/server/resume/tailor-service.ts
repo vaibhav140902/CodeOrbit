@@ -207,6 +207,50 @@ export function validateZeroHallucination(resumeText: string, data: TailorRespon
   }
 }
 
+// Compare whole terms so JavaScript cannot substantiate Java, or C++ substantiate C.
+function evidenceText(text: string): string {
+  const terms = text.normalize("NFKC").toLowerCase()
+    .match(/\.?[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*(?:\+\+|#)?/gu);
+  return " " + (terms ?? []).join(" ") + " ";
+}
+
+function assertTailorEvidence(input: TailorRequest, data: TailorResponse): void {
+  validateZeroHallucination(input.resumeText, data);
+  const source = evidenceText(input.resumeText);
+  const jd = evidenceText(input.jobDescription);
+  const claims = [
+    ...data.resume.skills.flatMap(group => group.items),
+    ...data.resume.projects.flatMap(project => project.techStack),
+  ];
+  const unsupported = (claim: string) => {
+    const term = evidenceText(claim);
+    return !term.trim() || !source.includes(term);
+  };
+  const invalidMatch = data.matchedKeywords.some(word => unsupported(word) || !jd.includes(evidenceText(word)));
+  if (claims.some(unsupported) || invalidMatch) {
+    throw new V2Error("Could not verify a skill or keyword match against the submitted text.", 422);
+  }
+
+  // Keep gaps in feedback only. Also check common tools even if the model omitted a gap.
+  const prose = [
+    data.resume.summary ?? "",
+    ...data.resume.skills.map(group => group.category),
+    ...data.resume.projects.flatMap(project => [project.name, ...project.bullets]),
+    ...data.resume.experience.flatMap(job => [job.role, ...job.bullets]),
+    ...(data.resume.achievements ?? []),
+  ].map(evidenceText).join("\n");
+  const gaps = [
+    ...data.missingKeywords,
+    "Redis", "Kafka", "Docker", "Kubernetes", "PostgreSQL", "MongoDB", "AWS", "Terraform",
+  ];
+  for (const gap of gaps) {
+    const term = evidenceText(gap);
+    if (term.trim() && !source.includes(term) && prose.includes(term)) {
+      throw new V2Error("A skill missing from your submitted resume appeared in the generated text.", 422);
+    }
+  }
+}
+
 function stripMarkdownJsonFences(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
@@ -227,9 +271,9 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     "HARD RULES (violating any rule invalidates the output):",
     "1. ZERO HALLUCINATION: NEVER invent metrics, percentages, latencies, revenue figures, user counts, employers, projects, degrees, or dates absent from RESUME_DATA.",
     "2. ACTION VERBS & ALIGNMENT: Strengthen bullet phrasing using crisp engineering action verbs and incorporate terminology from JOB_DESCRIPTION ONLY where truthful to RESUME_DATA.",
-    "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, dates formatted as 'Mon YYYY' (or 'Present'), skills grouped cleanly into 15–20 high-signal skills from RESUME_DATA (never dump 40+ unrelated keywords, and NEVER add missing JD skills to resume.skills).",
+    "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, dates formatted as 'Mon YYYY' (or 'Present'), copy skill items and project technologies verbatim from RESUME_DATA. No minimum skill count beyond the schema. Keep missing skills out of all resume fields.",
     "4. STANDARD ATS HEADINGS ONLY: Structured into header, optional summary, education, experience, projects, skills, and optional achievements. No photo, DOB, or full street address in header.",
-    "5. SCORING: Compute realistic atsScoreBefore (0..100) and atsScoreAfter (0..100, >= atsScoreBefore unless resume lacks basics), list matchedKeywords present in both resume and JD, missingKeywords present in JD but absent from resume, and up to 6 concise topFixes.",
+    "5. SCORING: Compute realistic atsScoreBefore (0..100) and atsScoreAfter (0..100, >= atsScoreBefore unless resume lacks basics), list matchedKeywords copied verbatim from both resume and JD, missingKeywords present in JD but absent from resume, and up to 6 concise topFixes.",
     "",
     "Return strictly valid JSON matching this schema:",
     "{",
@@ -309,7 +353,7 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     );
   }
 
-  validateZeroHallucination(input.resumeText, validated.data);
+  assertTailorEvidence(input, validated.data);
   return validated.data;
 }
 
@@ -334,6 +378,7 @@ export async function tailorResumeWithAi(
     const runs = devTailorRunsByUser.get(uid) ?? new Map<string, TailorResponse>();
     const cached = runs.get(cacheKey);
     if (cached) {
+      assertTailorEvidence(input, cached);
       return { ...cached, cached: true, entitlement };
     }
 
@@ -373,6 +418,7 @@ export async function tailorResumeWithAi(
   if (job.status === "complete") {
     const parsedCached = TailorResponseSchema.safeParse(job.result);
     if (parsedCached.success) {
+      assertTailorEvidence(input, parsedCached.data);
       return { ...parsedCached.data, cached: true, entitlement };
     }
   }

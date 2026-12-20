@@ -13,8 +13,21 @@ const input = {
   targetRole: "backend",
 };
 
+function sampleResult() {
+  return {
+    atsScoreBefore: 40, atsScoreAfter: 50,
+    matchedKeywords: ["Java", "SQL"], missingKeywords: ["Redis"], topFixes: ["Keep the project visible."],
+    resume: {
+      header: { fullName: "Mira Demo", email: "mira@example.invalid" },
+      education: [], experience: [],
+      skills: [{ category: "Languages", items: ["Java", "SQL"] }],
+      projects: [{ name: "Library", techStack: ["Java"], bullets: ["Built library search."] }],
+    },
+  };
+}
+
 // Exercise the service with synthetic storage and model responses. No live environment or network.
-function fixture(persistent, failFirst = false) {
+function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedResult) {
   const jobs = new Map();
   const shared = new Map();
   let calls = 0;
@@ -46,6 +59,7 @@ function fixture(persistent, failFirst = false) {
     async rpc(name, args) {
       if (name === "v2_reserve_job") {
         const id = JSON.stringify([args.p_owner, args.p_key]);
+        if (storedResult) return { id, status: "complete", result: storedResult, acquired: false };
         if (jobs.has(id)) return { id, status: "complete", result: jobs.get(id), acquired: false };
         return { id, status: "pending", acquired: true };
       }
@@ -55,7 +69,10 @@ function fixture(persistent, failFirst = false) {
     async fetch() {
       calls++;
       if (failFirst && calls === 1) return { ok: false };
-      const text = JSON.stringify({ topFixes: ["feedback-" + calls], resume: { experience: [], projects: [] } });
+      const output = sampleResult();
+      output.topFixes = ["feedback-" + calls];
+      if (calls === 1) modifyFirst(output);
+      const text = JSON.stringify(output);
       return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
     },
   };
@@ -90,3 +107,51 @@ for (const persistent of [false, true]) {
     }
   });
 }
+
+for (const [field, invent] of [
+  ["skill", result => result.resume.skills[0].items.push("Redis")],
+  ["match", result => result.matchedKeywords.push("Redis")],
+  ["match absent from JD", result => result.matchedKeywords.push("library")],
+  ["skill heading", result => { result.resume.skills[0].category = "Redis"; }],
+  ["project stack", result => result.resume.projects[0].techStack.push("Redis")],
+  ["summary", result => { result.resume.summary = "Built Redis caching."; result.missingKeywords = []; }],
+  ["bullet", result => result.resume.projects[0].bullets.push("Added REDIS caching.")],
+  ["metric", result => result.resume.projects[0].bullets.push("Reduced latency by 73%.")],
+]) {
+  test("reject unsupported " + field + " before saving or using a free run", async () => {
+    for (const persistent of [false, true]) {
+      const tailor = fixture(persistent, false, invent);
+      await assert.rejects(tailor("mira", input), { status: 422 });
+      const retry = await tailor("mira", input);
+      assert.equal(retry.cached, false);
+      assert.equal(retry.missingKeywords.join(), "Redis");
+      assert.equal((await tailor("mira", input)).cached, true);
+    }
+  });
+}
+
+test("recheck a previously completed job before returning it", async () => {
+  const stale = sampleResult();
+  stale.resume.skills[0].items.push("Redis");
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", input), { status: 422 });
+});
+
+test("respect complete technology names and punctuation", async () => {
+  for (const [actual, invented] of [["JavaScript", "Java"], ["NoSQL", "SQL"], ["C++", "C"], ["C", "C#"]]) {
+    const tailor = fixture(false, false, result => {
+      result.resume.skills[0].items = [actual, invented];
+      result.resume.projects = [];
+      result.matchedKeywords = [];
+    });
+    await assert.rejects(tailor("mira", {
+      ...input, resumeText: input.resumeText.replace("Java and SQL", actual),
+    }), { status: 422 });
+  }
+  const withTools = fixture(false, false, result => {
+    result.resume.skills[0].items.push("C++", "C#", ".NET", "Node.js", "Spring Boot");
+  });
+  const valid = await withTools("mira", {
+    ...input, resumeText: input.resumeText + " Skills: C++, C#, .NET, Node.js, Spring\nBoot.",
+  });
+  assert.equal(valid.cached, false);
+});
