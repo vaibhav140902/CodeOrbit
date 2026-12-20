@@ -6,7 +6,6 @@ import { usePlatformAuth } from "@/lib/auth-context";
 import { generateResumeLatex } from "@/lib/resume/latex";
 import {
   ROLE_OPTIONS,
-  SAMPLE_PREVIEW_RESUME,
   TEMPLATE_OPTIONS,
   type TemplateId,
   type TailorResponse,
@@ -81,9 +80,13 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   const [generating, setGenerating] = useState<boolean>(false);
   const [exportingKind, setExportingKind] = useState<"pdf" | "docx" | null>(null);
   const pendingExport = useRef<AbortController | null>(null);
+  const draftRevision = useRef(0);
   // The studio remounts on Clear and viewer changes. Cancel before the next
   // viewer can receive a file, including while a token or blob is pending.
-  useLayoutEffect(() => () => pendingExport.current?.abort(), [user?.uid]);
+  useLayoutEffect(() => () => {
+    draftRevision.current++;
+    pendingExport.current?.abort();
+  }, [user?.uid]);
   const [copiedLatex, setCopiedLatex] = useState<boolean>(false);
 
   const [upgradeOpen, setUpgradeOpen] = useState<boolean>(false);
@@ -120,7 +123,15 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
     void refreshEntitlement();
   }, [refreshEntitlement]);
 
-  const activeResume = tailorResult?.resume ?? SAMPLE_PREVIEW_RESUME;
+  const activeResume = tailorResult?.resume;
+
+  function invalidateFeedback() {
+    draftRevision.current++;
+    pendingExport.current?.abort();
+    setTailorResult(null);
+    setStatusMessage("");
+    setCopiedLatex(false);
+  }
 
   const handleResumeFile = async (candidate: File | null) => {
     if (!candidate) return;
@@ -157,6 +168,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
         throw new Error(payload.message || "Could not extract text from resume file.");
       }
 
+      invalidateFeedback();
       setFileName(payload.fileName || candidate.name);
       setResumeText(payload.text);
       setExtractMeta({
@@ -201,9 +213,12 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       return;
     }
 
+    // The draft can change while waiting for a token or the tailored result.
+    const revision = draftRevision.current;
     setGenerating(true);
     try {
       const authHeaders = await getBearerHeaders();
+      if (revision !== draftRevision.current) return;
       const res = await fetch("/api/resume/tailor", {
         method: "POST",
         headers: {
@@ -220,6 +235,10 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
 
       if (res.status === 401) {
         requestReauthentication();
+        return;
+      }
+      if (revision !== draftRevision.current) {
+        if (data.entitlement) setEntitlement(data.entitlement);
         return;
       }
       if (res.status === 402) {
@@ -249,13 +268,16 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
         requestReauthentication();
         return;
       }
-      setErrorMessage(err instanceof Error ? err.message : "Resume tailoring failed.");
+      if (revision === draftRevision.current) {
+        setErrorMessage(err instanceof Error ? err.message : "Resume tailoring failed.");
+      }
     } finally {
       setGenerating(false);
     }
   };
 
   const handleCopyLatex = async () => {
+    if (!activeResume) return;
     setErrorMessage("");
     try {
       const tex = generateResumeLatex(activeResume, template);
@@ -268,6 +290,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   };
 
   const handleDownloadLatex = () => {
+    if (!activeResume) return;
     setErrorMessage("");
     const tex = generateResumeLatex(activeResume, template);
     const blob = new Blob([tex], { type: "application/x-tex;charset=utf-8" });
@@ -287,7 +310,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   };
 
   const handlePaidExport = async (kind: "pdf" | "docx") => {
-    if (pendingExport.current) return;
+    if (!activeResume || pendingExport.current) return;
     setErrorMessage("");
     setStatusMessage("");
 
@@ -428,7 +451,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
           <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#144A38] bg-[#EDF3F0] px-2.5 py-1 rounded-full border border-[#B7DBD6]">
             Single-Column Parser Safe
           </span>
-          <span>LaTeX (.tex) export is always free. PDF and Naukri/Workday DOCX unlock via one-time UPI pass.</span>
+          <span>Preview your draft without signing in. After tailoring, LaTeX is free. Tailored PDF and DOCX exports require a pass.</span>
         </div>
 
         <div className="font-mono text-xs text-[#5C5A55] tabular-nums">
@@ -524,7 +547,10 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
               {showRawText && (
                 <textarea
                   value={resumeText}
-                  onChange={(e) => setResumeText(e.target.value)}
+                  onChange={(e) => {
+                    invalidateFeedback();
+                    setResumeText(e.target.value);
+                  }}
                   placeholder="Paste plain resume text (education, projects, experience, skills)..."
                   rows={6}
                   className="mt-3 w-full rounded-xl border border-[#E6E3DC] bg-white px-3.5 py-2.5 text-xs leading-relaxed text-[#141413] focus:outline-none focus:border-[#144A38]"
@@ -545,7 +571,10 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
                       key={role.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setTargetRole(role.id)}
+                      onClick={() => {
+                        if (!active) invalidateFeedback();
+                        setTargetRole(role.id);
+                      }}
                       className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors ${
                         active
                           ? "bg-[#144A38] text-white border-[#144A38]"
@@ -570,7 +599,10 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
               <textarea
                 id="ats-jd-input"
                 value={jobDescription}
-                onChange={(e) => setJobDescription(e.target.value)}
+                onChange={(e) => {
+                  invalidateFeedback();
+                  setJobDescription(e.target.value);
+                }}
                 placeholder="Paste the exact job description here (tech stack, responsibilities, qualifications)..."
                 rows={7}
                 className="w-full min-h-[164px] rounded-xl border border-[#E6E3DC] bg-[#FAF9F6] px-3.5 py-2.5 text-sm leading-relaxed text-[#141413] placeholder:text-[#8A8780] focus:bg-white focus:outline-none focus:border-[#144A38] transition-colors"
@@ -712,7 +744,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
 
         {/* RIGHT PANE: Template Switcher + Export Toolbar + Live A4 HTML Preview */}
         <div className="lg:col-span-7 space-y-4 min-w-0">
-          <div className="bg-white border border-[#E6E3DC] rounded-2xl p-4 sm:p-5 shadow-[0_2px_12px_-4px_rgba(20,20,18,0.06)] space-y-4">
+          <div hidden={!activeResume} className="bg-white border border-[#E6E3DC] rounded-2xl p-4 sm:p-5 shadow-[0_2px_12px_-4px_rgba(20,20,18,0.06)] space-y-4">
             {/* Template segmented switcher */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div
@@ -784,8 +816,10 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
                 {exportingKind === "pdf" ? "Rendering PDF..." : "Download PDF"}
               </button>
             </div>
+          </div>
 
-            {/* Non-intrusive inline upgrade sheet */}
+          <div hidden={!upgradeOpen}>
+            {/* Also available when the API reports a run limit before any result. */}
             {upgradeOpen && (
               <div
                 aria-label="Unlock PDF and DOCX Exports"
@@ -886,11 +920,16 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
             )}
           </div>
 
-          <ResumePreviewSheet
-            resume={activeResume}
-            template={template}
-            isSample={!tailorResult}
-          />
+          {activeResume ? (
+            <ResumePreviewSheet resume={activeResume} template={template} />
+          ) : (
+            <section aria-label="Draft preview" className="rounded-2xl border border-[#E6E3DC] bg-white p-5 sm:p-8">
+              <h2 className="mb-4 text-sm font-semibold text-[#144A38]">Draft preview</h2>
+              <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed text-[#141413]">
+                {resumeText.trim() ? resumeText : "Upload a resume or paste your text to see it here."}
+              </p>
+            </section>
+          )}
         </div>
       </div>
     </section>

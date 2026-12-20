@@ -16,6 +16,11 @@ const { outputFiles } = await build({
       const root = createRoot(document.body.appendChild(document.createElement("main")));
       window.posts = [];
       window.testFetch = window.fetch = async (url, opts) => {
+        if (url === "/api/resume/extract") {
+          return opts.body.get("file").name === "scan.pdf"
+            ? Response.json({message: "No text layer"}, {status: 422})
+            : Response.json({text: "Fictional replacement CV"});
+        }
         if (opts.method === "POST") {
           window.posts.push(url);
           window.submitted = JSON.parse(opts.body);
@@ -65,7 +70,7 @@ const { outputFiles } = await build({
             signInWithEmail: async () => {},
           });
           export const ROLE_OPTIONS = [{id:"backend",label:"Backend"},{id:"frontend",label:"Frontend"}];
-          export const SAMPLE_PREVIEW_RESUME = {}, TEMPLATE_OPTIONS = [];
+          export const TEMPLATE_OPTIONS = [];
           export const ResumePreviewSheet = () => null, generateResumeLatex = () => "";
           export const captureReferralFromWindow = () => null;
           export async function v2Request(path, body) {
@@ -98,9 +103,17 @@ try {
     const jd = page.locator("#ats-jd-input");
     const fictional = "Mira Demo built a Java and SQL library project with search, borrowing and return features.";
     const changeUser = uid => page.evaluate(id => window.changeUser(id), uid);
+    const draft = page.getByRole("region", { name: "Draft preview" }).locator("p");
+    const tex = page.getByRole("button", { name: "Download .tex (Free)" });
+    const checkDraft = async text => {
+      assert.equal(await tex.count(), 0, "No sample or outdated exports");
+      assert.equal(await page.getByText("ATS Alignment Score").count(), 0);
+      assert.equal(await draft.textContent(), text);
+    };
 
     await click("Paste / edit text");
     await resume.fill(fictional);
+    await checkDraft(fictional);
     await click("Frontend");
     await jd.fill("j".repeat(39));
     await click("Generate ATS Resume");
@@ -383,6 +396,45 @@ try {
       assert.deepEqual(files, ["mira-demo-classic-ats.pdf"], "Unexpected export after " + action);
       if (action !== "finish") assert.equal(await page.evaluate(() => window.exportSignal.aborted), true);
     }
+    // Every input is part of the tailored result. Do not offer a stale export.
+    await click("Paste / edit text");
+    await resume.fill(fictional);
+    await jd.fill("j".repeat(40));
+    for (const edit of [
+      () => jd.fill("k".repeat(40)),
+      () => click("Frontend"),
+      () => resume.fill(fictional + " Updated"),
+    ]) {
+      await click("Generate ATS Resume");
+      await tex.waitFor();
+      await edit();
+      await checkDraft(await resume.inputValue());
+    }
+
+    await click("Generate ATS Resume");
+    await tex.waitFor();
+    const atsFile = page.locator("section[aria-label='ATS CV Engine'] input[type=file]");
+    await atsFile.setInputFiles(file("scan.pdf", "application/pdf"));
+    await page.getByText("No text layer").waitFor();
+    assert.equal(await resume.inputValue(), fictional + " Updated");
+    assert.equal(await tex.isVisible(), true, "Failed upload preserves the current result");
+    await atsFile.setInputFiles(file("replacement.pdf", "application/pdf"));
+    await draft.waitFor();
+    await checkDraft("Fictional replacement CV");
+
+    // An earlier response arriving after an edit must not restore its score.
+    await resume.fill(fictional + " Updated");
+    await page.evaluate(() => {
+      window.fetch = (url, opts) => new Promise(resolve => {
+        window.finishTailor = () => resolve(window.testFetch(url, opts));
+      });
+    });
+    await click("Generate ATS Resume");
+    await page.waitForFunction(() => !!window.finishTailor);
+    await resume.fill(fictional);
+    await page.evaluate(() => window.finishTailor());
+    await page.getByRole("button", { name: "Generate ATS Resume" }).waitFor();
+    await checkDraft(fictional);
     await page.close();
     console.log("PASS studio draft lifecycle at", width);
   }
