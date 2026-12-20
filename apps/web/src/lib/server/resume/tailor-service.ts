@@ -223,9 +223,34 @@ function employmentText(text: string): string {
   );
 }
 
+// A project can have the same role, title and dates as a job. Only consider
+// rows inside explicit employment sections, including on completed-job reads.
+function employmentRows(source: string): string[] {
+  const work = /^(?:(?:relevant |previous )?(?:work |professional |industry |internship |employment )?experience|(?:work|employment|career) history|employment|internships?)$/;
+  const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio)?$/u;
+  const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
+  const rows: string[] = [];
+  let inWork = false;
+  for (const raw of source.split(/[\r\n]+/)) {
+    const line = employmentText(raw);
+    if (!line) continue;
+    if (work.test(line)) {
+      // Prevent a wrapped match from spanning distinct sections.
+      rows.push("|");
+      inWork = true;
+    } else if (projects.test(line) || other.test(line) ||
+      /^(?:academic|volunteer|leadership|research) experience$/.test(line)) {
+      inWork = false;
+    } else if (inWork) {
+      rows.push(line);
+    }
+  }
+  return rows;
+}
+
 function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]["experience"]): void {
   if (!jobs.length) return;
-  const lines = source.split(/[\r\n]+/).map(employmentText).filter(Boolean);
+  const lines = employmentRows(source);
   // Date-first and interleaved fields are safe to consider only within one
   // row. A range on a separate line closes the preceding wrapped heading.
   const inline = " " + lines.filter(line =>
@@ -260,7 +285,7 @@ function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]
         );
       });
     if (!supported) {
-      throw new V2Error("Could not verify a work experience entry against your submitted resume.", 422);
+      throw new V2Error("Could not verify a work experience entry. Put jobs under Experience or Internships and keep projects separate.", 422);
     }
   }
 }
@@ -322,7 +347,7 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     `You are an uncompromising Indian tech ATS resume engineer tailoring a candidate's CV for a "${roleLabel}" opening.`,
     "HARD RULES (violating any rule invalidates the output):",
     "1. ZERO HALLUCINATION: NEVER invent metrics, percentages, latencies, revenue figures, user counts, employers, projects, degrees, or dates absent from RESUME_DATA.",
-    "1a. For experience, copy the role, company, location and both dates from a single employment heading in RESUME_DATA. Preserve date precision. Never turn projects or education into jobs. Use experience: [] when there is no supported employment.",
+    "1a. For experience, copy the role, company, location and both dates from one position under an explicit experience, employment or internship heading in RESUME_DATA. Preserve date precision. Never turn projects or education into jobs. Use experience: [] when there is no supported employment.",
     "2. ACTION VERBS & ALIGNMENT: Strengthen bullet phrasing using crisp engineering action verbs and incorporate terminology from JOB_DESCRIPTION ONLY where truthful to RESUME_DATA.",
     "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, copy skill items and project technologies verbatim from RESUME_DATA. No minimum skill count beyond the schema. Keep missing skills out of all resume fields.",
     "4. STANDARD ATS HEADINGS ONLY: Structured into header, optional summary, education, experience, projects, skills, and optional achievements. No photo, DOB, or full street address in header.",

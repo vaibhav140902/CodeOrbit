@@ -212,7 +212,7 @@ test("allow source-backed experience including full month names, wrapped headers
 test("do not carry a date range into the next dated row", async () => {
   const source = {
     ...input,
-    resumeText: input.resumeText + "\nDeveloper | Fictional Oak Labs | Jan 2021 to May 2024\nSoftware Intern | Fictional Maple Works | Jun 2024 to Present",
+    resumeText: input.resumeText + "\nExperience\nDeveloper | Fictional Oak Labs | Jan 2021 to May 2024\nSoftware Intern | Fictional Maple Works | Jun 2024 to Present",
   };
   const tailor = fixture(false, false, result => result.resume.experience.push(position));
   await assert.rejects(tailor("mira", source), { status: 422 });
@@ -266,8 +266,70 @@ test("a separate date line belongs to the preceding job, not the next heading", 
 test("an undated heading cannot take the next job's leading dates", async () => {
   const source = {
     ...input,
-    resumeText: input.resumeText + "\nSoftware Intern | Fictional Maple Works\nJan 2021 – May 2024 | Developer | Fictional Oak Labs",
+    resumeText: input.resumeText + "\nExperience\nSoftware Intern | Fictional Maple Works\nJan 2021 – May 2024 | Developer | Fictional Oak Labs",
   };
   const wrong = fixture(false, false, result => result.resume.experience.push(position));
   await assert.rejects(wrong("mira", source), { status: 422 });
+});
+
+const projectRow = "Developer | Library | Jul 2020 – Dec 2020";
+const projectJob = { ...earlier, role: "Developer", company: "Library" };
+const projectOnly = {
+  ...input,
+  resumeText: input.resumeText + "\nAcademic Projects\n" + projectRow + "\nBuilt library search.\nNo employment history.",
+};
+
+for (const persistent of [false, true]) {
+  test("dated academic project cannot spend a run as employment " + (persistent ? "with jobs" : "locally"), async () => {
+    const tailor = fixture(persistent, false, result => result.resume.experience.push(projectJob));
+    await assert.rejects(tailor("mira", projectOnly), { status: 422 });
+    const retry = await tailor("mira", projectOnly);
+    assert.equal(retry.cached, false);
+    assert.equal(retry.topFixes[0], "feedback-2");
+    assert.equal(retry.resume.experience.length, 0);
+    assert.equal(retry.resume.projects[0].name, "Library");
+    const repeat = await tailor("mira", projectOnly);
+    assert.equal(repeat.cached, true);
+    assert.equal(repeat.resume.experience.length, 0);
+  });
+}
+
+test("recheck project headings on previously completed jobs", async () => {
+  const stale = sampleResult();
+  stale.resume.experience.push(projectJob);
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", projectOnly), { status: 422 });
+});
+
+test("separate work evidence from other dated entries in a mixed CV", async () => {
+  for (const heading of ["ACADEMIC PROJECTS:", "Personal Projects", "Project Experience", "Education", "Projects"]) {
+    const mixed = { ...input, resumeText: withJob.resumeText + "\n" + heading + "\n" + projectRow };
+    const wrong = fixture(false, false, result => result.resume.experience.push(projectJob));
+    await assert.rejects(wrong("mira", mixed), { status: 422 });
+    const real = fixture(false, false, result => result.resume.experience.push(position));
+    assert.equal((await real("mira", mixed)).resume.experience[0].company, position.company);
+  }
+});
+
+test("the same row under a genuine employment heading is valid after projects", async () => {
+  for (const heading of ["Experience", "WORK EXPERIENCE:", "Employment History", "Internships"]) {
+    const source = { ...input, resumeText: input.resumeText + "\nProjects\nJava search\n" + heading + "\n" + projectRow };
+    const tailor = fixture(false, false, result => result.resume.experience.push(projectJob));
+    assert.equal((await tailor("mira", source)).resume.experience[0].company, projectJob.company);
+  }
+});
+
+test("do not infer employment from an unlabeled row or across separate sections", async () => {
+  for (const suffix of [
+    "No employment history.\n" + projectRow,
+    "Experience\nDeveloper | Library\nProjects\nCoursework\nInternships\nJul 2020 – Dec 2020",
+  ]) {
+    const tailor = fixture(false, false, result => result.resume.experience.push(projectJob));
+    await assert.rejects(tailor("mira", { ...input, resumeText: input.resumeText + "\n" + suffix }), { status: 422 });
+  }
+});
+
+test("a Project Manager job is not a projects section", async () => {
+  const source = { ...withJob, resumeText: withJob.resumeText.replace("Software Intern", "Project Manager") };
+  const tailor = fixture(false, false, result => result.resume.experience.push({ ...position, role: "Project Manager" }));
+  assert.equal((await tailor("mira", source)).resume.experience[0].role, "Project Manager");
 });
