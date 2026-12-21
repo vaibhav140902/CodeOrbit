@@ -108,24 +108,27 @@ try {
     await page.getByRole("alert").filter({hasText:/unsupported|Latin/i}).waitFor();
     assert.equal(await field("Full name").inputValue(), "Mira Demo");
     await field("Summary").fill("Revised draft");
-    const pending = page.waitForEvent("download");
-    await submit();
-    const download = await pending;
-    assert.equal(download.suggestedFilename(), "resume-classic.pdf");
-    const chunks = [];
-    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
-    const pdf = new PDFParse({data: new Uint8Array(Buffer.concat(chunks))});
-    try {
-      const {text} = await pdf.getText();
-      assert.ok(text.includes("mira+cv@example.invalid"));
-      assert.doesNotMatch(text, /mira@demo/);
-      for (const value of ["Mira Demo", "Fictional University", "Revised draft", "Library catalog", "Java", "SQL", "example.invalid/library", "example.invalid/portfolio"]) {
-        assert.ok(text.includes(value), "Missing expected fictional field in PDF");
+    async function downloadText() {
+      const pending = page.waitForEvent("download");
+      await submit();
+      const download = await pending;
+      assert.equal(download.suggestedFilename(), "resume-classic.pdf");
+      const chunks = [];
+      for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+      const pdf = new PDFParse({data: new Uint8Array(Buffer.concat(chunks))});
+      try {
+        return (await pdf.getText()).text;
+      } finally {
+        await pdf.destroy();
       }
-      assert.doesNotMatch(text, /Deleted example|Earlier draft|Candidate Name|EXPERIENCE/i);
-    } finally {
-      await pdf.destroy();
     }
+    const text = await downloadText();
+    assert.ok(text.includes("mira+cv@example.invalid"));
+    assert.doesNotMatch(text, /mira@demo/);
+    for (const value of ["Mira Demo", "Fictional University", "Revised draft", "Library catalog", "Java", "SQL", "example.invalid/library", "example.invalid/portfolio"]) {
+      assert.ok(text.includes(value), "Missing expected fictional field in PDF");
+    }
+    assert.doesNotMatch(text, /Deleted example|Earlier draft|Candidate Name|EXPERIENCE/i);
     assert.equal(requests.length, 2);
     for (const req of requests) {
       assert.equal(req.url(), origin + "/api/resume/classic");
@@ -139,7 +142,24 @@ try {
     assert.equal(page.url(), origin + "/resume-builder");
     assert.equal(await page.evaluate(() => [localStorage, sessionStorage].some(storage =>
       JSON.stringify(storage).includes("Mira Demo"))), false);
-    // Hold a second download mid-response. A learner on a shared device
+    // C-29-project-url-clipping: verify the edited links at every step.
+    const project = "https://example.invalid/" + "a".repeat(160) + "end912";
+    const portfolio = "https://example.invalid/" + "W".repeat(170) + "end123";
+    await field("Project URL").fill(project);
+    await field("Portfolio URL").fill(portfolio);
+    const visible = await preview.innerText();
+    assert.ok(visible.includes(project) && visible.includes(portfolio));
+    assert.equal(requests.length, 2, "Editing links sent the draft");
+    const revised = (await downloadText()).replace(/\r?\n/g, "");
+    assert.equal(requests.length, 3);
+    const latest = requests[2].postDataJSON().resume;
+    assert.equal(latest.projects[0].repoUrl, project);
+    assert.equal(latest.header.portfolio, portfolio);
+    assert.ok(revised.includes(project), "Downloaded PDF changed or clipped the project URL");
+    assert.ok(revised.includes(portfolio), "Downloaded PDF changed or clipped the portfolio URL");
+    assert.doesNotMatch(revised, /example\.invalid\/(library|portfolio)/);
+
+    // Hold a download mid-response. A learner on a shared device
     // must still be able to clear the form and prevent a late download.
     await page.evaluate(() => {
       const originalFetch = window.fetch;
