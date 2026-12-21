@@ -44,7 +44,6 @@ jobs:
 
   workspace-web:
     name: Workspace web lint, typecheck, and build
-    if: ${{ hashFiles('package.json') != '' && hashFiles('package-lock.json') != '' && hashFiles('apps/web/package.json') != '' }}
     runs-on: ubuntu-latest
     env:
       NEXT_PUBLIC_SITE_URL: https://codeorbit.app
