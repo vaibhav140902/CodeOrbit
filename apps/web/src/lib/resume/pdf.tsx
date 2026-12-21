@@ -126,8 +126,12 @@ function ClassicLinks({ links }: { links: (string | undefined)[] }) {
 
 // Courier uses 0.6 em per character. Fit up to 120 characters in 510 of
 // the available 523 pt so a copied value never gains a line break or hyphen.
+function classicFontSize(value: string, maximum: number) {
+  return Math.min(maximum, 510 / (0.6 * value.length));
+}
+
 function ClassicLine({ value, bold = false }: { value: string; bold?: boolean }) {
-  const fontSize = Math.min(bold ? 9.5 : 8.5, 510 / (0.6 * value.length));
+  const fontSize = classicFontSize(value, bold ? 9.5 : 8.5);
   return (
     <Text wrap={false} hyphenationCallback={word => [word]}
       style={{ fontFamily: bold ? "Courier-Bold" : "Courier", fontSize, color: bold ? "#141413" : "#52525B" }}>
@@ -138,6 +142,12 @@ function ClassicLine({ value, bold = false }: { value: string; bold?: boolean })
 
 function ResumePdfDocument({ resume, template }: { resume: ResumeData; template: TemplateId }) {
   const styles = createStyles(template);
+  // Keep the original heading for short names. Beyond 28 characters,
+  // wide 18 pt glyphs can exceed the available width.
+  const fullName = resume.header.fullName;
+  const nameStyle = template === "classic" && fullName.length > 28
+    ? { ...styles.name, fontFamily: "Courier-Bold", fontSize: classicFontSize(fullName, 18), letterSpacing: 0 }
+    : styles.name;
   const profileLinks = [resume.header.linkedin, resume.header.github, resume.header.portfolio];
   const contactItems = [
     template === "classic" ? undefined : resume.header.email,
@@ -157,7 +167,9 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
     <Document title={`${resume.header.fullName} — Resume`} author={resume.header.fullName}>
       <Page size="A4" style={styles.page}>
         <View style={headerStyle}>
-          <Text style={styles.name}>{resume.header.fullName}</Text>
+          <Text style={nameStyle} hyphenationCallback={template === "classic" ? word => [word] : undefined}>
+            {fullName}
+          </Text>
           {template === "classic" && <ClassicLine value={resume.header.email} />}
           {contactItems.length > 0 && <Text style={styles.contact}>{contactItems.join("  |  ")}</Text>}
           {template === "classic" && <ClassicLinks links={profileLinks} />}

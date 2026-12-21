@@ -14,7 +14,7 @@ const resume = {
 };
 const payload = { template: "classic", resume };
 
-async function post(body, status, type = "application/json") {
+async function post(body, status, type = "application/json", expectedName = resume.header.fullName) {
   const response = await fetch(url, {
     method: "POST", body, duplex: "half", redirect: "error", headers: { "Content-Type": type },
   });
@@ -34,7 +34,7 @@ async function post(body, status, type = "application/json") {
   const parser = new PDFParse({ data: bytes });
   try {
     const parsed = await parser.getText();
-    assert.match(parsed.text, /Zoë García/);
+    assert.ok(parsed.text.includes(expectedName), "Classic changed or clipped the full name");
     assert.match(parsed.text, /Java, SQL/);
     assert.doesNotMatch(parsed.text, /EXPERIENCE|watermark|upgrade|codeorbit/i);
     return parsed;
@@ -140,3 +140,16 @@ assert.ok(titled.text.includes(name), "Classic clipped a project name");
 assert.match(titled.text, /TypeScript/);
 assert.match(titled.text, /May 2026/);
 console.log("PASS exact Classic emails and full project names");
+
+// C-29-full-name-wrap: preserve spelling and punctuation in selectable text.
+for (const fullName of [
+  "FICTIONAL VENKATANARASIMHARAGHAVENDRASUBRAMANIAM",
+  "Fictional Venkatanarasimharaghavendrasubramaniam",
+  "Fictional Anne-Marie García-Weiss",
+  "W".repeat(91) + "FINAL8888",
+]) {
+  const header = { ...resume.header, fullName };
+  const named = await post(JSON.stringify({ ...payload, resume: { ...resume, header } }), 200, "application/json", fullName);
+  assert.ok(named.text.includes(header.email), "The email must remain selectable below a long name");
+}
+console.log("PASS exact Classic full names");
