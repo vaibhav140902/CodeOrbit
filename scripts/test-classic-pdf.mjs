@@ -101,3 +101,21 @@ for (let i = 0; i < 6; i++) {
   for (let j = 0; j < 6; j++) assert.ok(updated.text.includes("Entry " + i + "-" + j));
 }
 console.log("PASS Classic guest HTTP validation, byte limits, edits and selectable PDF pages:", updated.total);
+
+// Keep long unbroken links selectable, without clipping or automatic hyphens.
+const repoUrl = "https://example.invalid/" + "a".repeat(160) + "end912";
+const portfolio = "https://example.invalid/" + "W".repeat(170) + "end123";
+const liveUrl = "https://example.invalid/live?ref=one-two";
+const linked = await post(JSON.stringify({
+  ...payload,
+  resume: {
+    ...resume,
+    header: { ...resume.header, portfolio },
+    projects: [{ name: "Toolkit", techStack: ["Java"], repoUrl, liveUrl, bullets: ["Built a library."] }],
+  },
+}), 200);
+const selectable = linked.text.replace(/\r?\n/g, "");
+for (const link of [repoUrl, portfolio, liveUrl]) {
+  assert.ok(selectable.includes(link), "Classic changed or clipped a link");
+}
+console.log("PASS complete Classic profile and project links");

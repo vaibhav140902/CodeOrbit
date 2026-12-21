@@ -113,15 +113,25 @@ function createStyles(template: TemplateId) {
   });
 }
 
+// A4 leaves 523 pt after margins. At 8.5 pt Courier, 96 characters
+// occupy 489.6 pt. Keep each URL together and never insert a hyphen.
+function ClassicLinks({ links }: { links: (string | undefined)[] }) {
+  return links.map((link, index) => link ? (
+    <Text key={index} wrap={false} hyphenationCallback={word => [word]}
+      style={{ fontFamily: "Courier", fontSize: 8.5, color: "#52525B" }}>
+      {link.match(/.{1,96}/gu)?.join("\n")}
+    </Text>
+  ) : null);
+}
+
 function ResumePdfDocument({ resume, template }: { resume: ResumeData; template: TemplateId }) {
   const styles = createStyles(template);
+  const profileLinks = [resume.header.linkedin, resume.header.github, resume.header.portfolio];
   const contactItems = [
     resume.header.email,
     resume.header.phone,
     resume.header.location,
-    resume.header.linkedin,
-    resume.header.github,
-    resume.header.portfolio,
+    ...(template === "classic" ? [] : profileLinks),
   ].filter(Boolean);
 
   const headerStyle =
@@ -137,6 +147,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
         <View style={headerStyle}>
           <Text style={styles.name}>{resume.header.fullName}</Text>
           <Text style={styles.contact}>{contactItems.join("  |  ")}</Text>
+          {template === "classic" && <ClassicLinks links={profileLinks} />}
         </View>
 
         {resume.summary ? (
@@ -208,7 +219,9 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
                   </Text>
                   {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
                 </View>
-                {proj.repoUrl || proj.liveUrl ? (
+                {template === "classic" ? (
+                  <ClassicLinks links={[proj.repoUrl, proj.liveUrl]} />
+                ) : proj.repoUrl || proj.liveUrl ? (
                   <Text style={styles.dateText}>
                     {[proj.repoUrl, proj.liveUrl].filter(Boolean).join(" | ")}
                   </Text>
