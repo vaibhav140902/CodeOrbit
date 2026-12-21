@@ -119,3 +119,24 @@ for (const link of [repoUrl, portfolio, liveUrl]) {
   assert.ok(selectable.includes(link), "Classic changed or clipped a link");
 }
 console.log("PASS complete Classic profile and project links");
+
+// A copied address must keep intentional hyphens and never gain new ones.
+for (const email of [
+  "nova-demo@example.invalid",
+  "w".repeat(60) + "@" + "m".repeat(50) + ".invalid",
+  "W".repeat(60) + "@" + "W".repeat(51) + ".invalid",
+]) {
+  const header = { ...resume.header, email, phone: "555-0123", location: "Demo City" };
+  const contact = await post(JSON.stringify({ ...payload, resume: { ...resume, header } }), 200);
+  assert.ok(contact.text.includes(email), "Classic changed or clipped an email");
+  assert.match(contact.text, /555-0123/);
+  assert.match(contact.text, /Demo City/);
+}
+
+const name = "W".repeat(111) + "FINAL9999";
+const project = { name, techStack: ["TypeScript"], date: "May 2026", bullets: ["Built a demo."] };
+const titled = await post(JSON.stringify({ ...payload, resume: { ...resume, projects: [project] } }), 200);
+assert.ok(titled.text.includes(name), "Classic clipped a project name");
+assert.match(titled.text, /TypeScript/);
+assert.match(titled.text, /May 2026/);
+console.log("PASS exact Classic emails and full project names");
