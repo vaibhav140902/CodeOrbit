@@ -341,6 +341,9 @@ for (const heading of [
   "Projects and Training", "Selected Projects – Final Semester", "Personal Projects [Java]",
   "Projects/Coursework", "Projects / Coursework", "Capstone Projects (B.Tech)",
   "Projects Undertaken", "Major Projects Undertaken (B.Tech)", "Capstone Projects & Training",
+  "Projects Completed", "Academic Projects Completed", "Portfolio Projects (B.Tech)",
+  "PROJECTS BUILT DURING COLLEGE", "Open Source Projects (GitHub)", "Selected Projects for 2025",
+  "Open Source Projects Completed", "Projects/Coursework (2020 – 2021)",
   "3. Selected Projects", "Personal Projects (Jan 2020 to Present)", "Academic | Projects",
 ]) {
   test("stop employment evidence at " + heading, async () => {
@@ -379,8 +382,20 @@ test("keep a real Project Manager role and an employer ending in Projects", asyn
 
 test("project mentions in prose must not hide a later real job", async () => {
   const mixed = { ...withJob, resumeText: withJob.resumeText +
-    "\nManaged projects (Java).\nManaged projects and teams.\nManaged projects & teams.\nProject Manager | Demo Projects | Jul 2020 – Dec 2020" };
+    "\n• Delivered projects on time\nManaged projects and teams\nManaged projects (Java)" +
+    "\nManaged projects (Java).\nManaged projects and teams.\nManaged projects & teams." +
+    "\nProject Manager | Demo Projects | Jul 2020 – Dec 2020" };
   const job = { ...earlier, role: "Project Manager", company: "Demo Projects" };
   const tailor = fixture(false, false, result => result.resume.experience.push(position, job));
   assert.equal((await tailor("mira", mixed)).resume.experience.length, 2);
+});
+
+test("keep a dated Projects role even when the employer is also a project keyword", async () => {
+  const job = { ...position, role: "Projects Lead", company: "Demo Projects" };
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nExperience\nProjects Lead | Demo Projects | Jan 2021 – May 2024",
+  };
+  const tailor = fixture(false, false, result => result.resume.experience.push(job));
+  assert.equal((await tailor("mira", source)).resume.experience[0].role, job.role);
 });

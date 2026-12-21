@@ -228,9 +228,9 @@ function employmentText(text: string): string {
 function employmentRows(source: string): string[] {
   const work = /^(?:(?:relevant |previous )?(?:work |professional |industry |internship |employment )?experience|(?:work|employment|career) history|employment|internships?)$/;
   const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/u;
-  // In compound headings the second topic is unrestricted. Require a title
-  // prefix so a bullet like "Managed projects & teams" does not end a job.
-  const projectTitle = /^(?:(?:academic|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year) ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/;
+  // Allow free-form qualifiers after plural section titles. Keep singular
+  // "Project" strict because it commonly starts job titles such as Project Manager.
+  const projectTitle = /^(?:(?:academic|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|portfolio) ){0,3}(?:projects\b|project(?: experience| work| portfolio| undertaken)?$)/;
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
   const endsWork = (text: string) => projects.test(text) || other.test(text) ||
     /^(?:academic|volunteer|leadership|research) experience$/.test(text);
@@ -248,7 +248,15 @@ function employmentRows(source: string): string[] {
     // Inspect the first topic before annotations or conjunctions. A slash
     // separates topics with or without spaces in extracted PDF text.
     const title = raw.normalize("NFKC").split(/[(&[/]|\s(?:and|[-–—])\s/i, 1)[0] ?? "";
-    const qualifiedProject = projectTitle.test(employmentText(title).replace(/^\d+ /, ""));
+    const topic = employmentText(title).replace(/^\d+ /, "");
+    // A title-cased subject can be unfamiliar ("Open Source Projects").
+    // Avoid absorbing a lowercase verb phrase like "Managed projects (Java)".
+    const titledProjects = /^(?:\d+[.)]?\s+)?(?:\p{Lu}[\p{L}-]*\s+){1,3}(?:Projects|PROJECTS)\b/u.test(title.trim());
+    // The topic may stop at the dash between dates in a job. Check the
+    // full range only when it starts inside the topic, not in an annotation.
+    const datedRow = /\b\d{4}\b/.test(topic) &&
+      /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line);
+    const qualifiedProject = !datedRow && (projectTitle.test(topic) || titledProjects);
     if (work.test(line)) {
       // Prevent a wrapped match from spanning distinct sections.
       rows.push("|");
