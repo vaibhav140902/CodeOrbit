@@ -52,6 +52,18 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(requests.length, 0);
 
+    // Native email validation accepts a single-label domain, Classic does not.
+    const email = field("Email");
+    await email.fill("mira@demo");
+    await submit();
+    await page.getByRole("alert").waitFor();
+    assert.equal(requests.length, 0, "Invalid email sent the draft");
+    assert.equal(await email.evaluate(input => input === document.activeElement), true);
+    assert.equal(await email.getAttribute("aria-invalid"), "true");
+    assert.equal(await field("Project name").inputValue(), "Library catalog");
+    await email.fill("mira+cv@example.invalid");
+    assert.equal(await page.getByRole("alert").count(), 0);
+
     // A rejected link must be easy to find without uploading the draft.
     const links = page.getByText("Profile links", { exact: true });
     await links.click();
@@ -91,6 +103,8 @@ try {
     const pdf = new PDFParse({data: new Uint8Array(Buffer.concat(chunks))});
     try {
       const {text} = await pdf.getText();
+      assert.ok(text.includes("mira+cv@example.invalid"));
+      assert.doesNotMatch(text, /mira@demo/);
       for (const value of ["Mira Demo", "Fictional University", "Revised draft", "Library catalog", "Java", "SQL", "example.invalid/library", "example.invalid/portfolio"]) {
         assert.ok(text.includes(value), "Missing expected fictional field in PDF");
       }

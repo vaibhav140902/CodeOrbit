@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { z } from "zod";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { usePlatformAuth } from "@/lib/auth-context";
 import { ResumeDataSchema, type ResumeData } from "@/lib/resume/schema";
@@ -16,7 +17,9 @@ const sections = {
 };
 const list = (text = "", separator = ",") => text.split(separator).map(s => s.trim()).filter(Boolean);
 
-// Match the Classic endpoint before sending any draft with an unsupported link.
+// Match Classic's stricter contact rules before sending the draft.
+const classicEmail = z.email().max(120);
+
 function validClassicLink(value: string) {
   if (!value) return true;
   if (!/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return false;
@@ -48,7 +51,7 @@ function Editor({ clear }: { clear: () => void }) {
   const [details, setDetails] = useState<Fields>({});
   const [rows, setRows] = useState<Record<Group, Fields[]>>({ education: [], projects: [], experience: [] });
   const [error, setError] = useState("");
-  const [invalidLink, setInvalidLink] = useState("");
+  const [invalidField, setInvalidField] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   // Cancel before a late response can download the previous viewer's draft.
@@ -78,7 +81,9 @@ function Editor({ clear }: { clear: () => void }) {
   };
 
   function changeRows(group: Group, next: Fields[]) {
-    if (group === "projects" && next.length < rows.projects.length) setInvalidLink("");
+    if (group === "projects" && next.length < rows.projects.length && invalidField.startsWith("classic-repoUrl-")) {
+      setInvalidField("");
+    }
     setRows(previous => ({ ...previous, [group]: next }));
     setError("");
   }
@@ -86,13 +91,13 @@ function Editor({ clear }: { clear: () => void }) {
   function field(name: string, label: string, maxLength: number, required = false,
     type: "text" | "email" | "url" | "tel" | "textarea" = "text", group?: Group, index = 0) {
     const row = group ? rows[group][index] : details;
-    const linkId = type === "url" ? "classic-" + name + "-" + index : undefined;
-    const showLinkError = linkId === invalidLink;
+    const fieldId = type === "url" || type === "email" ? "classic-" + name + "-" + index : undefined;
+    const showFieldError = fieldId === invalidField;
     const props = {
       value: row[name] ?? "", maxLength, required, className: "v2-field mt-1.5",
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const next = { ...row, [name]: e.target.value };
-        if (showLinkError) setInvalidLink("");
+        if (showFieldError) setInvalidField("");
         if (group) changeRows(group, rows[group].map((item, i) => i === index ? next : item));
         else setDetails(next);
         setError("");
@@ -102,14 +107,16 @@ function Editor({ clear }: { clear: () => void }) {
       <label className="block min-w-0 text-sm font-medium">
         {label}{required && <span aria-hidden="true"> *</span>}
         {type === "textarea" ? <textarea {...props} rows={4} /> : (
-          <input {...props} type={type} id={linkId}
-            onInvalid={linkId ? e => revealLink(e.currentTarget) : undefined}
-            aria-invalid={showLinkError || undefined}
-            aria-describedby={showLinkError ? "classic-link-error" : undefined} />
+          <input {...props} type={type} id={fieldId}
+            onInvalid={type === "url" ? e => revealLink(e.currentTarget) : undefined}
+            aria-invalid={showFieldError || undefined}
+            aria-describedby={showFieldError ? "classic-field-error" : undefined} />
         )}
-        {showLinkError && (
-          <span id="classic-link-error" role="alert" className="block text-sm text-red-800">
-            Use a full HTTP or HTTPS link without spaces or sign-in details, or leave this field blank.
+        {showFieldError && (
+          <span id="classic-field-error" role="alert" className="block text-sm text-red-800">
+            {type === "email"
+              ? "Enter a complete email address, such as name@example.com."
+              : "Use a full HTTP or HTTPS link without spaces or sign-in details, or leave this field blank."}
           </span>
         )}
       </label>
@@ -120,10 +127,11 @@ function Editor({ clear }: { clear: () => void }) {
     event.preventDefault();
     if (pending.current) return;
     setError("");
-    for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>('input[type="url"]')) {
-      if (validClassicLink(input.value.trim())) continue;
+    for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>('input[type="email"], input[type="url"]')) {
+      const value = input.value.trim();
+      if (input.type === "email" ? classicEmail.safeParse(value).success : validClassicLink(value)) continue;
       revealLink(input);
-      setInvalidLink(input.id);
+      setInvalidField(input.id);
       input.focus();
       return;
     }
