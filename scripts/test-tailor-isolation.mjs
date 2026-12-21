@@ -27,7 +27,7 @@ function sampleResult() {
 }
 
 // Exercise the service with synthetic storage and model responses. No live environment or network.
-function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedResult) {
+function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedResult, modifyRetry = () => {}) {
   const jobs = new Map();
   const shared = new Map();
   let calls = 0;
@@ -72,6 +72,7 @@ function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedRe
       const output = sampleResult();
       output.topFixes = ["feedback-" + calls];
       if (calls === 1) modifyFirst(output);
+      else modifyRetry(output);
       const text = JSON.stringify(output);
       return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
     },
@@ -338,18 +339,24 @@ for (const heading of [
   "Academic Projects (2020)", "Projects (2)", "Academic Projects | 2020–2021",
   "Projects & Coursework", "Academic Projects (Summer 2020)", "Academic Projects (B.Tech)",
   "Projects and Training", "Selected Projects – Final Semester", "Personal Projects [Java]",
+  "Projects/Coursework", "Projects / Coursework", "Capstone Projects (B.Tech)",
+  "Projects Undertaken", "Major Projects Undertaken (B.Tech)", "Capstone Projects & Training",
   "3. Selected Projects", "Personal Projects (Jan 2020 to Present)", "Academic | Projects",
 ]) {
   test("stop employment evidence at " + heading, async () => {
     const mixed = { ...input, resumeText: withJob.resumeText + "\n" + heading + "\n" + projectRow };
     for (const persistent of [false, true]) {
-      const tailor = fixture(persistent, false, result => result.resume.experience.push(position, projectJob));
+      const tailor = fixture(persistent, false, result => result.resume.experience.push(position, projectJob),
+        undefined, result => result.resume.experience.push(position));
       await assert.rejects(tailor("mira", mixed), { status: 422 });
       const retry = await tailor("mira", mixed);
       assert.equal(retry.cached, false);
-      assert.equal(retry.resume.experience.length, 0);
+      assert.deepEqual(structuredClone(retry.resume.experience), [position]);
       assert.equal(retry.resume.projects[0].name, "Library");
-      assert.equal((await tailor("mira", mixed)).cached, true);
+      const cached = await tailor("mira", mixed);
+      assert.equal(cached.cached, true);
+      assert.deepEqual(structuredClone(cached.resume.experience), [position]);
+      assert.equal(cached.resume.projects[0].name, "Library");
     }
 
     const stale = sampleResult();
@@ -372,7 +379,7 @@ test("keep a real Project Manager role and an employer ending in Projects", asyn
 
 test("project mentions in prose must not hide a later real job", async () => {
   const mixed = { ...withJob, resumeText: withJob.resumeText +
-    "\nManaged projects and teams.\nManaged projects & teams.\nProject Manager | Demo Projects | Jul 2020 – Dec 2020" };
+    "\nManaged projects (Java).\nManaged projects and teams.\nManaged projects & teams.\nProject Manager | Demo Projects | Jul 2020 – Dec 2020" };
   const job = { ...earlier, role: "Project Manager", company: "Demo Projects" };
   const tailor = fixture(false, false, result => result.resume.experience.push(position, job));
   assert.equal((await tailor("mira", mixed)).resume.experience.length, 2);
