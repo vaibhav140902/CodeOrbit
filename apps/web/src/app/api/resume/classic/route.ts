@@ -72,12 +72,22 @@ async function readBody(request: Request) {
   }
 }
 
-// Classic uses built-in Helvetica. Reject unsupported glyphs instead of corrupting names.
-function printable(value: unknown): boolean {
-  if (typeof value === "string") {
-    return /^[\x20-\x7e\xa0-\xff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ\r\n]*$/u.test(value);
+const exactFields = new Set(["email", "phone", "github", "linkedin", "portfolio", "repoUrl", "liveUrl"]);
+const printable = /^[\x20-\x7e\xa0-\xff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ\r\n]*$/u;
+
+// Work on the validated copy, after byte and field limits. Compose accents
+// for Helvetica without rewriting addresses or stripping unsupported glyphs.
+function prepareClassicText(fields: Record<string, unknown>): boolean {
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value === "string") {
+      const text = exactFields.has(key) ? value : value.normalize("NFC");
+      if (!printable.test(text)) return false;
+      fields[key] = text;
+    } else if (value && typeof value === "object") {
+      if (!prepareClassicText(value as Record<string, unknown>)) return false;
+    }
   }
-  return !value || typeof value !== "object" || Object.values(value).every(printable);
+  return true;
 }
 
 export async function POST(request: Request) {
@@ -94,7 +104,7 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return error(400, "Check the Classic template, resume fields, email and full HTTP or HTTPS links.");
   }
-  if (!printable(parsed.data.resume)) {
+  if (!prepareClassicText(parsed.data.resume)) {
     return error(422, "Classic PDF supports Latin text only. Check for unsupported characters or symbols.");
   }
 

@@ -67,6 +67,24 @@ const first = await post(exact, 200);
 assert.match(first.text, /Café library project/);
 assert.equal(first.total, 1);
 
+// Pasted text may carry combining accents. Preserve the same selectable
+// name and project text without changing URL paths or relaxing input limits.
+const decomposed = {
+  ...resume,
+  header: { ...resume.header, fullName: resume.header.fullName.normalize("NFD") },
+  summary: resume.summary.normalize("NFD"),
+  projects: [{ name: "Cafe\u0301 Finder", techStack: ["Java"], bullets: ["Built a re\u0301sume\u0301 search."] }],
+};
+const composed = await post(JSON.stringify({ ...payload, resume: decomposed }), 200);
+assert.match(composed.text, /Café library project/);
+assert.match(composed.text, /Café Finder/);
+assert.match(composed.text, /résumé search/);
+for (const field of [
+  { header: { ...resume.header, portfolio: "https://example.invalid/cafe\u0301" } },
+  { summary: "a\u0304" },
+]) await post(JSON.stringify({ ...payload, resume: { ...resume, ...field } }), 422);
+await post(JSON.stringify({ ...payload, resume: { ...resume, summary: "e\u0301".repeat(171) } }), 400);
+
 const projects = Array.from({ length: 6 }, (_, i) => ({
   name: "Portfolio " + i, techStack: ["Java"], repoUrl: "https://example.invalid/repo",
   bullets: Array.from({ length: 6 }, (_, j) =>
