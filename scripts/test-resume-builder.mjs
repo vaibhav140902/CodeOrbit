@@ -43,6 +43,20 @@ try {
     await field("Company").fill("Deleted example");
     await click("Remove work experience 1");
     await click("Add project");
+    // A clipped flex row can overflow inside the sheet without widening the page.
+    const longProject = "Coursework".repeat(12);
+    const longSchool = "ExampleCollege".repeat(10);
+    await field("Project name").fill(longProject);
+    await field("School or university").fill(longSchool);
+    for (const value of [longProject, longSchool]) {
+      const name = preview.getByText(value, { exact: true });
+      await name.waitFor();
+      assert.ok(await name.evaluate(element => {
+        const row = element.parentElement;
+        return row.scrollWidth <= row.clientWidth + 1;
+      }), "Preview clipped a long name at " + width + "px");
+    }
+    await field("School or university").fill("Fictional University");
     await field("Project name").fill("Library catalog");
     await field("Technologies, separated by commas").fill("Java");
     await field("Highlights, one per line").fill("Catalog search. ".repeat(18));
