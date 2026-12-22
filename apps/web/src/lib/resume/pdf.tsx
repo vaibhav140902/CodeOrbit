@@ -43,7 +43,7 @@ function createStyles(template: TemplateId) {
       fontFamily: isEditorial ? "Times-Roman" : "Helvetica-Bold",
       fontSize: isEditorial ? 21 : 18,
       letterSpacing: -0.3,
-      marginBottom: 4,
+      marginBottom: template === "classic" ? 10 : 4,
       color: "#141413",
     },
     contact: {
@@ -113,15 +113,47 @@ function createStyles(template: TemplateId) {
   });
 }
 
+// A4 leaves 523 pt after margins. At 8.5 pt Courier, 96 characters
+// occupy 489.6 pt. Keep each URL together and never insert a hyphen.
+function ClassicLinks({ links }: { links: (string | undefined)[] }) {
+  return links.map((link, index) => link ? (
+    <Text key={index} wrap={false} hyphenationCallback={word => [word]}
+      style={{ fontFamily: "Courier", fontSize: 8.5, color: "#52525B" }}>
+      {link.match(/.{1,96}/gu)?.join("\n")}
+    </Text>
+  ) : null);
+}
+
+// Courier uses 0.6 em per character. Fit up to 120 characters in 510 of
+// the available 523 pt so a copied value never gains a line break or hyphen.
+function classicFontSize(value: string, maximum: number) {
+  return Math.min(maximum, 510 / (0.6 * value.length));
+}
+
+function ClassicLine({ value, bold = false }: { value: string; bold?: boolean }) {
+  const fontSize = classicFontSize(value, bold ? 9.5 : 8.5);
+  return (
+    <Text wrap={false} hyphenationCallback={word => [word]}
+      style={{ fontFamily: bold ? "Courier-Bold" : "Courier", fontSize, color: bold ? "#141413" : "#52525B" }}>
+      {value}
+    </Text>
+  );
+}
+
 function ResumePdfDocument({ resume, template }: { resume: ResumeData; template: TemplateId }) {
   const styles = createStyles(template);
+  // Keep the original heading for short names. Beyond 28 characters,
+  // wide 18 pt glyphs can exceed the available width.
+  const fullName = resume.header.fullName;
+  const nameStyle = template === "classic" && fullName.length > 28
+    ? { ...styles.name, fontFamily: "Courier-Bold", fontSize: classicFontSize(fullName, 18), letterSpacing: 0 }
+    : styles.name;
+  const profileLinks = [resume.header.linkedin, resume.header.github, resume.header.portfolio];
   const contactItems = [
-    resume.header.email,
+    template === "classic" ? undefined : resume.header.email,
     resume.header.phone,
     resume.header.location,
-    resume.header.linkedin,
-    resume.header.github,
-    resume.header.portfolio,
+    ...(template === "classic" ? [] : profileLinks),
   ].filter(Boolean);
 
   const headerStyle =
@@ -135,8 +167,12 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
     <Document title={`${resume.header.fullName} — Resume`} author={resume.header.fullName}>
       <Page size="A4" style={styles.page}>
         <View style={headerStyle}>
-          <Text style={styles.name}>{resume.header.fullName}</Text>
-          <Text style={styles.contact}>{contactItems.join("  |  ")}</Text>
+          <Text style={nameStyle} hyphenationCallback={template === "classic" ? word => [word] : undefined}>
+            {fullName}
+          </Text>
+          {template === "classic" && <ClassicLine value={resume.header.email} />}
+          {contactItems.length > 0 && <Text style={styles.contact}>{contactItems.join("  |  ")}</Text>}
+          {template === "classic" && <ClassicLinks links={profileLinks} />}
         </View>
 
         {resume.summary ? (
@@ -202,13 +238,25 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
             <Text style={styles.sectionTitle}>Projects</Text>
             {resume.projects.map((proj, idx) => (
               <View key={idx} style={styles.itemBlock}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.bold}>
-                    {proj.name} | <Text style={styles.italic}>{proj.techStack.join(", ")}</Text>
-                  </Text>
-                  {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
-                </View>
-                {proj.repoUrl || proj.liveUrl ? (
+                {template === "classic" && proj.name.length > 48 ? (
+                  <>
+                    <ClassicLine value={proj.name} bold />
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.italic}>{proj.techStack.join(", ")}</Text>
+                      {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
+                    </View>
+                  </>
+                ) : (
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.bold}>
+                      {proj.name} | <Text style={styles.italic}>{proj.techStack.join(", ")}</Text>
+                    </Text>
+                    {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
+                  </View>
+                )}
+                {template === "classic" ? (
+                  <ClassicLinks links={[proj.repoUrl, proj.liveUrl]} />
+                ) : proj.repoUrl || proj.liveUrl ? (
                   <Text style={styles.dateText}>
                     {[proj.repoUrl, proj.liveUrl].filter(Boolean).join(" | ")}
                   </Text>
