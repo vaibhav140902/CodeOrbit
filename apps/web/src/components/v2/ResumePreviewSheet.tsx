@@ -67,7 +67,7 @@ export function ResumePreviewSheet({
         </span>
       </div>
 
-      <div className="p-6 sm:p-8 text-[#141413] text-[12.5px] leading-[1.45] max-w-[794px] mx-auto break-words">
+      <div className="p-6 sm:p-8 text-[#141413] text-[12.5px] leading-[1.45] max-w-[794px] mx-auto [overflow-wrap:anywhere]">
         {/* Header */}
         {template === "boxed" ? (
           <header className="border-[1.5px] border-[#141413] px-4 py-3 text-center mb-3">

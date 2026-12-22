@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
       }
       const parser = new PDFParse({ data: bytes });
       try {
-        const parsed = await parser.getText();
+        const parsed = await parser.getText({ pageJoiner: "" });
         rawText = parsed.text || "";
         pageCount = parsed.total || 1;
       } finally {
@@ -78,8 +78,9 @@ export async function POST(req: NextRequest) {
     if (cleaned.length < 80) {
       return NextResponse.json(
         {
-          message:
-            "This file appears scanned or image-only. Upload a text-based PDF/DOCX or paste your resume text directly.",
+          message: cleaned.length
+            ? "We found text, but need at least 80 characters. Add a summary or project and upload again, or paste and edit your text."
+            : "This file appears scanned or image-only. Upload a text-based PDF/DOCX or paste your resume text directly.",
         },
         { status: 422 }
       );

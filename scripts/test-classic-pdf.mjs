@@ -1,0 +1,156 @@
+// Start the local web app first, then run node scripts/test-classic-pdf.mjs [port].
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import { PDFParse } from "pdf-parse";
+
+const port = Number(process.argv[2] ?? 3001);
+assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+const url = "http://127.0.0.1:" + port + "/api/resume/classic";
+const resume = {
+  header: { fullName: "Zoë García", email: "demo@example.invalid", portfolio: "https://example.invalid" },
+  summary: "Java developer – Café library project",
+  skills: [{ category: "Languages", items: ["Java", "SQL"] }],
+  experience: [], education: [], projects: [],
+};
+const payload = { template: "classic", resume };
+
+async function post(body, status, type = "application/json", expectedName = resume.header.fullName) {
+  const response = await fetch(url, {
+    method: "POST", body, duplex: "half", redirect: "error", headers: { "Content-Type": type },
+  });
+  assert.equal(response.status, status);
+  assert.match(response.headers.get("cache-control"), /private, no-store/);
+  if (status !== 200) {
+    const json = await response.json();
+    assert.deepEqual(Object.keys(json), ["message"]);
+    assert.equal(typeof json.message, "string");
+    assert.doesNotMatch(json.message, /García|demo@example/);
+    return;
+  }
+  assert.equal(response.headers.get("content-type"), "application/pdf");
+  assert.match(response.headers.get("content-disposition"), /^attachment; filename="resume-classic.pdf"$/);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  assert.equal(Buffer.from(bytes.subarray(0, 5)).toString(), "%PDF-");
+  const parser = new PDFParse({ data: bytes });
+  try {
+    const parsed = await parser.getText();
+    assert.ok(parsed.text.includes(expectedName), "Classic changed or clipped the full name");
+    assert.match(parsed.text, /Java, SQL/);
+    assert.doesNotMatch(parsed.text, /EXPERIENCE|watermark|upgrade|codeorbit/i);
+    return parsed;
+  } finally {
+    await parser.destroy();
+  }
+}
+
+await post("{}", 415, "text/plain");
+await post("{", 400);
+for (const invalid of [
+  { resume }, { ...payload, template: "boxed" }, { ...payload, template: "editorial" },
+  { ...payload, extra: true }, { ...payload, resume: { ...resume, skills: [] } },
+  { ...payload, resume: { ...resume, header: { ...resume.header, extra: "invalid" } } },
+  { ...payload, resume: { ...resume, summary: "x".repeat(341) } },
+  { ...payload, resume: { ...resume, projects: [
+    { name: "Library", techStack: ["Java"], bullets: ["Made a catalog"], liveUrl: "data:text/plain,invalid" },
+  ] } },
+]) await post(JSON.stringify(invalid), 400);
+
+for (const portfolio of ["javascript:void(0)", "file:///demo", "https://user@example.invalid", "//example.invalid"]) {
+  await post(JSON.stringify({ ...payload, resume: { ...resume, header: { ...resume.header, portfolio } } }), 400);
+}
+await post(JSON.stringify({ ...payload, resume: { ...resume, summary: "नमस्ते" } }), 422);
+const body = JSON.stringify(payload);
+const exact = body + " ".repeat(65536 - Buffer.byteLength(body));
+await post(exact + " ", 413);
+await post(Readable.from([Buffer.from(exact), Buffer.from(" ")]), 413);
+const first = await post(exact, 200);
+assert.match(first.text, /Café library project/);
+assert.equal(first.total, 1);
+
+// Pasted text may carry combining accents. Preserve the same selectable
+// name and project text without changing URL paths or relaxing input limits.
+const decomposed = {
+  ...resume,
+  header: { ...resume.header, fullName: resume.header.fullName.normalize("NFD") },
+  summary: resume.summary.normalize("NFD"),
+  projects: [{ name: "Cafe\u0301 Finder", techStack: ["Java"], bullets: ["Built a re\u0301sume\u0301 search."] }],
+};
+const composed = await post(JSON.stringify({ ...payload, resume: decomposed }), 200);
+assert.match(composed.text, /Café library project/);
+assert.match(composed.text, /Café Finder/);
+assert.match(composed.text, /résumé search/);
+for (const field of [
+  { header: { ...resume.header, portfolio: "https://example.invalid/cafe\u0301" } },
+  { summary: "a\u0304" },
+]) await post(JSON.stringify({ ...payload, resume: { ...resume, ...field } }), 422);
+await post(JSON.stringify({ ...payload, resume: { ...resume, summary: "e\u0301".repeat(171) } }), 400);
+
+const projects = Array.from({ length: 6 }, (_, i) => ({
+  name: "Portfolio " + i, techStack: ["Java"], repoUrl: "https://example.invalid/repo",
+  bullets: Array.from({ length: 6 }, (_, j) =>
+    "Entry " + i + "-" + j + " " + "Designed a Java catalog for fictional library records. ".repeat(5)),
+}));
+const updated = await post(JSON.stringify({
+  ...payload, resume: { ...resume, summary: "Revised draft", projects, achievements: ["Final entry"] },
+}), 200);
+assert.ok(updated.total > 1);
+assert.match(updated.text, /Revised draft/);
+assert.doesNotMatch(updated.text, /Café library project/);
+assert.match(updated.text, /Final entry/);
+for (let i = 0; i < 6; i++) {
+  for (let j = 0; j < 6; j++) assert.ok(updated.text.includes("Entry " + i + "-" + j));
+}
+console.log("PASS Classic guest HTTP validation, byte limits, edits and selectable PDF pages:", updated.total);
+
+// Keep long unbroken links selectable, without clipping or automatic hyphens.
+const repoUrl = "https://example.invalid/" + "a".repeat(160) + "end912";
+const portfolio = "https://example.invalid/" + "W".repeat(170) + "end123";
+const liveUrl = "https://example.invalid/live?ref=one-two";
+const linked = await post(JSON.stringify({
+  ...payload,
+  resume: {
+    ...resume,
+    header: { ...resume.header, portfolio },
+    projects: [{ name: "Toolkit", techStack: ["Java"], repoUrl, liveUrl, bullets: ["Built a library."] }],
+  },
+}), 200);
+const selectable = linked.text.replace(/\r?\n/g, "");
+for (const link of [repoUrl, portfolio, liveUrl]) {
+  assert.ok(selectable.includes(link), "Classic changed or clipped a link");
+}
+console.log("PASS complete Classic profile and project links");
+
+// A copied address must keep intentional hyphens and never gain new ones.
+for (const email of [
+  "nova-demo@example.invalid",
+  "w".repeat(60) + "@" + "m".repeat(50) + ".invalid",
+  "W".repeat(60) + "@" + "W".repeat(51) + ".invalid",
+]) {
+  const header = { ...resume.header, email, phone: "555-0123", location: "Demo City" };
+  const contact = await post(JSON.stringify({ ...payload, resume: { ...resume, header } }), 200);
+  assert.ok(contact.text.includes(email), "Classic changed or clipped an email");
+  assert.match(contact.text, /555-0123/);
+  assert.match(contact.text, /Demo City/);
+}
+
+const name = "W".repeat(111) + "FINAL9999";
+const project = { name, techStack: ["TypeScript"], date: "May 2026", bullets: ["Built a demo."] };
+const titled = await post(JSON.stringify({ ...payload, resume: { ...resume, projects: [project] } }), 200);
+assert.ok(titled.text.includes(name), "Classic clipped a project name");
+assert.match(titled.text, /TypeScript/);
+assert.match(titled.text, /May 2026/);
+console.log("PASS exact Classic emails and full project names");
+
+// C-29-full-name-wrap: preserve spelling and punctuation in selectable text.
+for (const fullName of [
+  "Mira Demo", "Nia Test", "Aria Example", "Kiran Sample", "Dev Ray", "Jordan Fictional Student",
+  "FICTIONAL VENKATANARASIMHARAGHAVENDRASUBRAMANIAM",
+  "Fictional Venkatanarasimharaghavendrasubramaniam",
+  "Fictional Anne-Marie García-Weiss",
+  "W".repeat(91) + "FINAL8888",
+]) {
+  const header = { ...resume.header, fullName };
+  const named = await post(JSON.stringify({ ...payload, resume: { ...resume, header } }), 200, "application/json", fullName);
+  assert.ok(named.text.split(/\s+/).includes(header.email), "Email must remain separate from the name");
+}
+console.log("PASS exact Classic full names");

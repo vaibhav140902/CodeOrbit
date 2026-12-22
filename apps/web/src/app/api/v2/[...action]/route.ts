@@ -162,19 +162,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ act
     const action = (await params).action.join("/");
 
     if (action === "roast") {
-      const viewer = await extractViewerFromHeaders(req.headers);
-      const { payload, cookie } = await executeRoast(req, viewer.uid);
-      const response = respond(payload);
-      if (cookie) {
-        response.cookies.set("co_v2_anon", cookie, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === "production",
-          sameSite: "lax",
-          path: "/",
-          maxAge: 86400 * 30,
-        });
-      }
-      return response;
+      const viewer = await requireAuth(req.headers);
+      const { payload } = await executeRoast(req, viewer.uid!);
+      return respond(payload);
     }
 
     if (action === "scenario-run") {
