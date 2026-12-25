@@ -168,14 +168,16 @@ export async function executeRoast(req: NextRequest, uid?: string) {
 
   const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({ data: bytes });
-  let extracted: { text: string; total: number };
+  let extracted: Awaited<ReturnType<typeof parser.getText>>;
   try {
-    extracted = await parser.getText();
+    extracted = await parser.getText({ pageJoiner: "" });
   } finally {
     await parser.destroy();
   }
 
-  if (extracted.total > 8 || extracted.text.length > 40000 || extracted.text.trim().length < 100) {
+  // Page labels and separators are parser output, not evidence supplied by the learner.
+  const contentLength = extracted.pages.reduce((sum, page) => sum + page.text.trim().length, 0);
+  if (extracted.total > 8 || extracted.text.length > 40000 || contentLength < 100) {
     throw new V2Error("Use a text-based PDF resume (1–8 pages, at least 100 characters).", 400);
   }
 
