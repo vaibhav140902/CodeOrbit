@@ -336,6 +336,8 @@ test("a Project Manager job is not a projects section", async () => {
 });
 
 for (const heading of [
+  "Project Details", "Academic Project Details", "Final Year Project Details", "Project Highlights",
+  "3. PROJECT DETAILS (B.Tech)", "Capstone Project Highlights & Coursework", "Project Overview: Library",
   "Academic Projects (2020)", "Projects (2)", "Academic Projects | 2020–2021",
   "Projects & Coursework", "Academic Projects (Summer 2020)", "Academic Projects (B.Tech)",
   "Projects and Training", "Selected Projects – Final Semester", "Personal Projects [Java]",
@@ -370,6 +372,14 @@ for (const heading of [
   });
 }
 
+test("keep a wrapped Project Manager role when employment resumes after project details", async () => {
+  const mixed = { ...input, resumeText: input.resumeText +
+    "\nProject Details\n" + projectRow + "\nWork Experience\nProject Manager\nFictional Maple Works\nJan 2021 – May 2024" };
+  const manager = { ...position, role: "Project Manager" };
+  const tailor = fixture(false, false, result => result.resume.experience.push(manager));
+  assert.deepEqual(structuredClone((await tailor("mira", mixed)).resume.experience), [manager]);
+});
+
 test("keep a real Project Manager role and an employer ending in Projects", async () => {
   const job = { ...position, role: "Project Manager", company: "Demo Projects" };
   const source = {
@@ -382,7 +392,7 @@ test("keep a real Project Manager role and an employer ending in Projects", asyn
 
 test("project mentions in prose must not hide a later real job", async () => {
   const mixed = { ...withJob, resumeText: withJob.resumeText +
-    "\n• Delivered projects on time\nManaged projects and teams\nManaged projects (Java)" +
+    "\n• Presented project details.\nShared project highlights\n• Delivered projects on time\nManaged projects and teams\nManaged projects (Java)" +
     "\nManaged projects (Java).\nManaged projects and teams.\nManaged projects & teams." +
     "\nProject Manager | Demo Projects | Jul 2020 – Dec 2020" };
   const job = { ...earlier, role: "Project Manager", company: "Demo Projects" };

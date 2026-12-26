@@ -228,9 +228,11 @@ function employmentText(text: string): string {
 function employmentRows(source: string): string[] {
   const work = /^(?:(?:relevant |previous )?(?:work |professional |industry |internship |employment )?experience|(?:work|employment|career) history|employment|internships?)$/;
   const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/u;
-  // Allow free-form qualifiers after plural section titles. Keep singular
-  // "Project" strict because it commonly starts job titles such as Project Manager.
-  const projectTitle = /^(?:(?:academic|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|portfolio) ){0,3}(?:projects\b|project(?: experience| work| portfolio| undertaken)?$)/;
+  // Strip only heading qualifiers. A sentence like "Presented project details"
+  // and a wrapped role like "Project Manager" must stay in the employment row.
+  const projectPrefix = /^(?:(?:academic|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|portfolio) ){1,3}/;
+  const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|highlights?|overview|summary|description|showcase|profile))?$)/;
+  const isProjectHeading = (title: string) => projectHeading.test(title.replace(projectPrefix, ""));
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
   const endsWork = (text: string) => projects.test(text) || other.test(text) ||
     /^(?:academic|volunteer|leadership|research) experience$/.test(text);
@@ -256,7 +258,9 @@ function employmentRows(source: string): string[] {
     // full range only when it starts inside the topic, not in an annotation.
     const datedRow = /\b\d{4}\b/.test(topic) &&
       /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line);
-    const qualifiedProject = !datedRow && (projectTitle.test(topic) || titledProjects);
+    const qualifiedProject = !datedRow && (
+      isProjectHeading(topic) || isProjectHeading(label) || titledProjects
+    );
     if (work.test(line)) {
       // Prevent a wrapped match from spanning distinct sections.
       rows.push("|");
