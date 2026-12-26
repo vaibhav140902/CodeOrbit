@@ -159,6 +159,32 @@ try {
     assert.ok(revised.includes(portfolio), "Downloaded PDF changed or clipped the portfolio URL");
     assert.doesNotMatch(revised, /example\.invalid\/(library|portfolio)/);
 
+    // Simulate a response that stalls after its headers arrive.
+    await page.clock.install();
+    await page.evaluate(() => {
+      const originalFetch = window.fetch;
+      window.fetch = async (url, options) => {
+        if (url !== "/api/resume/classic") return originalFetch(url, options);
+        window.fetch = originalFetch;
+        window.stalledPdfSignal = options.signal;
+        return {
+          ok: true, headers: new Headers({ "Content-Type": "application/pdf" }),
+          blob: () => new Promise((_, reject) => {
+            options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+            window.stalledPdfReading = true;
+          }),
+        };
+      };
+    });
+    await submit();
+    await page.waitForFunction(() => window.stalledPdfReading === true);
+    await page.clock.fastForward(31_000);
+    assert.equal(await page.evaluate(() => window.stalledPdfSignal.aborted), true);
+    await page.getByRole("alert").filter({hasText: /timed out/i}).waitFor();
+    assert.equal(await field("Full name").inputValue(), "Mira Demo");
+    assert.equal(await field("Project URL").inputValue(), project);
+    assert.ok((await downloadText()).includes("Revised draft"), "Retry lost the current draft");
+
     // Hold a download mid-response. A learner on a shared device
     // must still be able to clear the form and prevent a late download.
     await page.evaluate(() => {

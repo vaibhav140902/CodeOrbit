@@ -19,6 +19,7 @@ const list = (text = "", separator = ",") => text.split(separator).map(s => s.tr
 
 // Match Classic's stricter contact rules before sending the draft.
 const classicEmail = z.email().max(120);
+const PDF_DOWNLOAD_TIMEOUT_MS = 30_000;
 
 function validClassicLink(value: string) {
   if (!value) return true;
@@ -153,6 +154,11 @@ function Editor({ clear }: { clear: () => void }) {
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
+    const timeout = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      setError("PDF download timed out. Your draft is still here. Please try again.");
+    }, PDF_DOWNLOAD_TIMEOUT_MS);
     try {
       const response = await fetch("/api/resume/classic", {
         method: "POST", body, headers: { "Content-Type": "application/json" },
@@ -177,6 +183,7 @@ function Editor({ clear }: { clear: () => void }) {
     } catch {
       if (!controller.signal.aborted) setError("Download failed. Your draft is still here. Please try again.");
     } finally {
+      window.clearTimeout(timeout);
       pending.current = null;
       setBusy(false);
     }
