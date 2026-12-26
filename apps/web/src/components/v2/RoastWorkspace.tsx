@@ -84,7 +84,7 @@ function ScoreCard({ score }: { score: number }) {
 export function RoastUpload({ heroMode = false, active = true }: { heroMode?: boolean; active?: boolean }) {
   const { user } = usePlatformAuth();
   const [file, setFile] = useState<File | null>(null);
-  const fileRevision = useRef(0);
+  const inputRevision = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [locale, setLocale] = useState<"en" | "hinglish">("en");
   const [showJd, setShowJd] = useState(false);
@@ -114,6 +114,14 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
     setResult(previous => previous?.owner === user?.uid ? previous : null);
   }, [user?.uid]);
 
+  const effectiveJd = showJd ? jd.trim() : "";
+
+  function invalidateRoast() {
+    inputRevision.current++;
+    setResult(null);
+    setError("");
+  }
+
   const validateFile = (candidate: File | null) => {
     setError("");
     if (!candidate) return;
@@ -125,8 +133,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
       setError("Upload a text-based PDF (.pdf) resume.");
       return;
     }
-    fileRevision.current++;
-    setResult(null);
+    invalidateRoast();
     setFile(candidate);
   };
 
@@ -142,12 +149,12 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
       setError("Sign in to get feedback on your resume.");
       return;
     }
-    if (showJd && jd.trim() && jd.trim().length < 40) {
+    if (effectiveJd && effectiveJd.length < 40) {
       setError("Enter at least 40 characters for a job match or leave it blank.");
       return;
     }
 
-    const revision = fileRevision.current;
+    const revision = inputRevision.current;
     const stages = [
       "Extracting PDF layout cleanly...",
       "Checking evidence vs generic claims...",
@@ -164,16 +171,16 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
       const form = new FormData();
       form.append("file", file);
       form.append("locale", locale);
-      if (showJd && jd.trim().length >= 40) {
-        form.append("jd", jd.trim());
+      if (effectiveJd) {
+        form.append("jd", effectiveJd);
       }
       if (refCode) {
         form.append("ref", refCode);
       }
       const data = await v2Request<{ id: string; result: RoastResult; cached: boolean }>("roast", form);
-      if (revision === fileRevision.current) setResult({ ...data, owner: user.uid });
+      if (revision === inputRevision.current) setResult({ ...data, owner: user.uid });
     } catch (err) {
-      if (revision === fileRevision.current) {
+      if (revision === inputRevision.current) {
         setError(err instanceof Error ? err.message : "Could not assess resume.");
       }
     } finally {
@@ -299,7 +306,10 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
           type="button"
           className="text-xs font-medium text-[#5C5A55] hover:text-[#141413] underline underline-offset-4 transition-colors"
           aria-expanded={showJd}
-          onClick={() => setShowJd((v) => !v)}
+          onClick={() => {
+            if (jd.trim()) invalidateRoast();
+            setShowJd(!showJd);
+          }}
         >
           {showJd ? "Hide Job Description match" : "+ Target a specific JD (1 Free after sign-in)"}
         </button>
@@ -315,7 +325,11 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
             rows={4}
             className="v2-field"
             value={jd}
-            onChange={(e) => setJd(e.target.value)}
+            onChange={(e) => {
+              const nextJd = e.target.value;
+              if (nextJd.trim() !== effectiveJd) invalidateRoast();
+              setJd(nextJd);
+            }}
             placeholder="Backend Intern / SDE-1 JD requirements, stack, ownership expectations..."
           />
         </div>

@@ -77,11 +77,14 @@ const { outputFiles } = await build({
             if (!body) return {};
             window.posts.push(path);
             window.roastFileName = body.get("file").name;
+            const jd = body.get("jd");
+            window.roastJd = jd;
             if (window.deferRoast) {
               await new Promise((resolve, reject) => { window.finishRoast = succeed =>
                 succeed ? resolve() : reject(new Error("Fictional old error")); });
             }
             return {id: "demo", cached: false, result: {
+              jdMatch: jd ? { matchedSignals: [], missingSignals: [], tailoredTip: "Demo alignment for " + jd } : undefined,
               verdict: "Fictional feedback", roleTag: "Fictional role", score: 60, rewrites: [], fixes: ["Fictional fix"]
             }};
           }
@@ -514,6 +517,57 @@ try {
     await click("Roast my resume");
     await feedback.waitFor();
     assert.equal(await page.evaluate(() => window.roastFileName), "newest.pdf");
+
+    // Editing, clearing or hiding the JD invalidates results for the previous effective input.
+    const oldJd = "SQL analyst to build bus route reports with queries and dashboards.";
+    const newJd = "Java developer to design railway scheduling software and services.";
+    const match = page.getByText("JD Signal Alignment", { exact: true });
+    const oldAlignment = page.getByText("Demo alignment for " + oldJd, { exact: true });
+    const clearFeedback = async () => {
+      assert.equal(await feedback.count(), 0, "Quick Roast showed feedback for the previous JD");
+      assert.equal(await match.count(), 0);
+      assert.equal(await scoreCard.count(), 0);
+      assert.equal(await page.getByText("Fictional old error").count(), 0);
+    };
+    const actions = [
+      { nextJd: newJd, change: () => roastJD.fill(newJd) },
+      { nextJd: null, change: () => roastJD.fill("") },
+      { nextJd: null, change: () => click("Hide Job Description match") },
+    ];
+    for (const action of actions) {
+      for (const response of ["completed", "late success", "late error"]) {
+        if (!await roastJD.count()) await click("+ Target a specific JD (1 Free after sign-in)");
+        await roastJD.fill(oldJd);
+        if (response !== "completed") {
+          await page.evaluate(() => {
+            window.finishRoast = null;
+            window.deferRoast = true;
+          });
+        }
+        await click("Roast my resume");
+        if (response === "completed") await oldAlignment.waitFor();
+        else await page.waitForFunction(() => typeof window.finishRoast === "function");
+
+        const postsBeforeEdit = await page.evaluate(() => window.posts.length);
+        await action.change();
+        if (response !== "completed") {
+          await page.evaluate(ok => {
+            window.deferRoast = false;
+            window.finishRoast(ok);
+          }, response === "late success");
+          await page.getByRole("button", { name: "Roast my resume" }).waitFor();
+        }
+        await clearFeedback();
+        assert.equal(await page.evaluate(() => window.posts.length), postsBeforeEdit, "JD change sent a second request");
+        await page.getByText("newest.pdf", { exact: true }).waitFor();
+        await click("Roast my resume");
+        await feedback.waitFor();
+        assert.equal(await page.evaluate(() => window.posts.length), postsBeforeEdit + 1);
+        assert.equal(await page.evaluate(() => window.roastJd), action.nextJd);
+        if (action.nextJd) await page.getByText("Demo alignment for " + action.nextJd, { exact: true }).waitFor();
+        else assert.equal(await match.count(), 0);
+      }
+    }
 
     await page.close();
     console.log("PASS studio draft lifecycle at", width);
