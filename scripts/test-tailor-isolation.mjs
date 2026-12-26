@@ -347,6 +347,11 @@ for (const heading of [
   "PROJECTS BUILT DURING COLLEGE", "Open Source Projects (GitHub)", "Selected Projects for 2025",
   "Open Source Projects Completed", "Projects/Coursework (2020 – 2021)",
   "3. Selected Projects", "Personal Projects (Jan 2020 to Present)", "Academic | Projects",
+  "Student Project Details", "Course Project Report", "Project\nExperience",
+  "Academic Project\r\nEXPERIENCE:", "Projects\nExperience", "Academic Projects | Library | Jul 2020 – Dec 2020",
+  "3. Project\nExperience", "Student Intern Projects | Library | Jul 2020 – Dec 2020",
+  "Academic Projects | Library\n| Jul 2020 – Dec 2020", "Projects\n| Library | Jul 2020 – Dec 2020",
+  "Project Details | Library\n| Jul 2020 – Dec 2020", "Academic Projects\n| Jul 2020 – Dec 2020",
 ]) {
   test("stop employment evidence at " + heading, async () => {
     const mixed = { ...input, resumeText: withJob.resumeText + "\n" + heading + "\n" + projectRow };
@@ -409,3 +414,38 @@ test("keep a dated Projects role even when the employer is also a project keywor
   const tailor = fixture(false, false, result => result.resume.experience.push(job));
   assert.equal((await tailor("mira", source)).resume.experience[0].role, job.role);
 });
+
+// Classic can wrap before the employer, the dates, or both. A 119–120
+// character employer occupies its own line without a leading separator.
+for (const [role, company, beforeCompany, beforeDates] of [
+  ["Intern - Special Projects", position.company, " | ", " | "],
+  ["Head of Projects", position.company, " | ", " | "],
+  ["Head of Projects", "Fictional Elm ".repeat(7).trim(), " | ", "\n| "],
+  ...[83, 104].map(n => ["W".repeat(n), "Demo Projects", " | ", "\n| "]),
+  ["W".repeat(105), "Demo Projects", "\n| ", " | "],
+  ["Software Developer", "Demo " + "W".repeat(89) + " Projects", "\n| ", "\n| "],
+  ["Software Developer", "Demo " + "W".repeat(106) + " Projects", "\n", "\n| "],
+]) {
+  test(`Classic retains both jobs with role ${role.slice(0, 24)} (${role.length}) and employer length ${company.length}`, async () => {
+    const first = { ...position, role, company };
+    const second = { ...earlier, role: "Research Intern", company: "Demo Willow" };
+    const rows = role + beforeCompany + company + beforeDates + first.startDate + " – " + first.endDate +
+      "\nBuilt library search.\n" + second.role + " | " + second.company + " | " + second.startDate + " – " + second.endDate;
+    const source = { ...input, resumeText: input.resumeText + "\nEXPERIENCE\n" + rows };
+    for (const jobs of [[first, second], [second]]) {
+      const tailor = fixture(false, false, result => result.resume.experience.push(...jobs));
+      const fresh = await tailor("mira", source);
+      assert.deepEqual(structuredClone(fresh.resume.experience), jobs);
+      assert.equal(fresh.cached, false);
+      assert.equal(fresh.entitlement.freeRemaining, 0);
+      assert.equal((await tailor("mira", source)).cached, true);
+    }
+    for (const job of [{ ...first, company: second.company }, { ...second, startDate: first.startDate }]) {
+      const tailor = fixture(false, false, result => result.resume.experience.push(job));
+      await assert.rejects(tailor("mira", source), { status: 422 });
+    }
+    const outside = { ...source, resumeText: source.resumeText.replace("EXPERIENCE", "PROJECTS") };
+    const invented = fixture(false, false, result => result.resume.experience.push(first));
+    await assert.rejects(invented("mira", outside), { status: 422 });
+  });
+}

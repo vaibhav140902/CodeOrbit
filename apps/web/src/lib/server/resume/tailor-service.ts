@@ -230,17 +230,24 @@ function employmentRows(source: string): string[] {
   const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/u;
   // Strip only heading qualifiers. A sentence like "Presented project details"
   // and a wrapped role like "Project Manager" must stay in the employment row.
-  const projectPrefix = /^(?:(?:academic|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|portfolio) ){1,3}/;
-  const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|highlights?|overview|summary|description|showcase|profile))?$)/;
+  const projectPrefix = /^(?:(?:academic|student|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|portfolio) ){1,3}/;
+  const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|reports?|highlights?|overview|summary|description|showcase|profile))?$)/;
   const isProjectHeading = (title: string) => projectHeading.test(title.replace(projectPrefix, ""));
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
   const endsWork = (text: string) => projects.test(text) || other.test(text) ||
     /^(?:academic|volunteer|leadership|research) experience$/.test(text);
   const rows: string[] = [];
   let inWork = false;
-  for (const raw of source.split(/[\r\n]+/)) {
+  let previousProjectHeading = false;
+  const lines = source.split(/[\r\n]+/);
+  const classicDates = /^\s*(?:[a-z]+ )?\d{4}\s+–\s+(?:(?:[a-z]+ )?\d{4}|present|current|now)\s*$/i;
+  for (const [index, raw] of lines.entries()) {
     const line = employmentText(raw);
     if (!line) continue;
+    // PDF extraction can split "Project Experience" across two lines.
+    const wrappedProject = previousProjectHeading && line === "experience";
+    previousProjectHeading = /^projects?$/.test(line.replace(/^\d+ /, "").replace(projectPrefix, ""));
+    if (wrappedProject) continue;
     // A count or date on "Projects (2)" or "Academic Projects | 2020–2021"
     // must still end the work section. Only simplify the section label, never
     // the job evidence or the positive test that opens a work section.
@@ -261,11 +268,28 @@ function employmentRows(source: string): string[] {
     const qualifiedProject = !datedRow && (
       isProjectHeading(topic) || isProjectHeading(label) || titledProjects
     );
+    // Classic may print "| dates" on the next line. Use that continuation
+    // only for section detection. Keep the original rows for evidence checks.
+    const fields = raw.split("|");
+    const next = (lines[index + 1] ?? "").trim();
+    const wrappedDates = next.startsWith("|") && classicDates.test(next.slice(1));
+    const datedClassic = (fields.length === 3 && classicDates.test(fields[2] ?? "")) ||
+      (fields.length === 2 && wrappedDates);
+    const classicRole = inWork && datedClassic && projects.test(label) &&
+      /^(?:intern|head|manager|lead|director|engineer|analyst|coordinator)\s+(?:of|[-–—])\s+/i.test(raw.trim()) &&
+      !isProjectHeading(label) && Boolean(employmentText(fields[1] ?? ""));
+    // ClassicJobHeading omits the leading "| " only for a 119–120
+    // character employer. Never let a company override a section label.
+    const bareCompany = fields.length === 1 && raw.trim().length >= 119 && raw.trim().length <= 120 &&
+      Boolean(rows.at(-1) && rows.at(-1) !== "|") && !/[|:]/.test(lines[index - 1] ?? "");
+    const classicCompany = inWork && wrappedDates && projects.test(line) &&
+      !isProjectHeading(line) && !isProjectHeading(label) && !isProjectHeading(topic) &&
+      (bareCompany || (fields.length === 2 && !endsWork(label) && !qualifiedProject));
     if (work.test(line)) {
       // Prevent a wrapped match from spanning distinct sections.
       rows.push("|");
       inWork = true;
-    } else if (endsWork(line) || endsWork(label) || qualifiedProject) {
+    } else if (!classicRole && !classicCompany && (endsWork(line) || endsWork(label) || qualifiedProject)) {
       inWork = false;
     } else if (inWork) {
       rows.push(line);
