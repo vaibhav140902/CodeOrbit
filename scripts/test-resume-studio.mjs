@@ -76,6 +76,11 @@ const { outputFiles } = await build({
           export async function v2Request(path, body) {
             if (!body) return {};
             window.posts.push(path);
+            window.roastFileName = body.get("file").name;
+            if (window.deferRoast) {
+              await new Promise((resolve, reject) => { window.finishRoast = succeed =>
+                succeed ? resolve() : reject(new Error("Fictional old error")); });
+            }
             return {id: "demo", cached: false, result: {
               verdict: "Fictional feedback", roleTag: "Fictional role", score: 60, rewrites: [], fixes: ["Fictional fix"]
             }};
@@ -473,6 +478,42 @@ try {
       });
       assert.equal(await currentStatus.isVisible(), true, "An old response replaced the latest ATS status");
     }
+
+    await changeUser("roast-replacement");
+    await tab(/Quick PDF/);
+    const feedback = page.getByText("Fictional feedback", { exact: true });
+    const scoreCard = page.getByRole("button", { name: "Download score-only card" });
+    await upload.setInputFiles(file("earlier.pdf", "application/pdf"));
+    await click("Roast my resume");
+    await feedback.waitFor();
+    await upload.setInputFiles(file("invalid.txt", "text/plain"));
+    assert.equal(await feedback.isVisible(), true, "Invalid replacement must preserve earlier feedback");
+    await upload.setInputFiles(file("current.pdf", "application/pdf"));
+    assert.equal(await feedback.count(), 0, "A replacement PDF inherited earlier feedback");
+    assert.equal(await scoreCard.count(), 0);
+
+    for (const succeed of [true, false]) {
+      await page.evaluate(() => {
+        window.finishRoast = null;
+        window.deferRoast = true;
+      });
+      await click("Roast my resume");
+      await page.waitForFunction(() => typeof window.finishRoast === "function");
+      const replacement = succeed ? "newer.pdf" : "newest.pdf";
+      await upload.setInputFiles(file(replacement, "application/pdf"));
+      await page.evaluate(ok => {
+        window.deferRoast = false;
+        window.finishRoast(ok);
+      }, succeed);
+      await page.getByRole("button", { name: "Roast my resume" }).waitFor();
+      assert.equal(await feedback.count(), 0, "A late response restored older feedback");
+      assert.equal(await scoreCard.count(), 0);
+      assert.equal(await page.getByText("Fictional old error").count(), 0);
+      await page.getByText(replacement, { exact: true }).waitFor();
+    }
+    await click("Roast my resume");
+    await feedback.waitFor();
+    assert.equal(await page.evaluate(() => window.roastFileName), "newest.pdf");
 
     await page.close();
     console.log("PASS studio draft lifecycle at", width);

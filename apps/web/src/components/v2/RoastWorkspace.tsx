@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useFeedbackLogin } from "./useFeedbackLogin";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { captureReferralFromWindow, v2Request } from "@/lib/v2/client";
 import { usePlatformAuth } from "@/lib/auth-context";
 import type { RoastResult } from "@/lib/v2/schemas";
@@ -84,6 +84,7 @@ function ScoreCard({ score }: { score: number }) {
 export function RoastUpload({ heroMode = false, active = true }: { heroMode?: boolean; active?: boolean }) {
   const { user } = usePlatformAuth();
   const [file, setFile] = useState<File | null>(null);
+  const fileRevision = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [locale, setLocale] = useState<"en" | "hinglish">("en");
   const [showJd, setShowJd] = useState(false);
@@ -124,6 +125,8 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
       setError("Upload a text-based PDF (.pdf) resume.");
       return;
     }
+    fileRevision.current++;
+    setResult(null);
     setFile(candidate);
   };
 
@@ -144,6 +147,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
       return;
     }
 
+    const revision = fileRevision.current;
     const stages = [
       "Extracting PDF layout cleanly...",
       "Checking evidence vs generic claims...",
@@ -167,9 +171,11 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
         form.append("ref", refCode);
       }
       const data = await v2Request<{ id: string; result: RoastResult; cached: boolean }>("roast", form);
-      setResult({ ...data, owner: user.uid });
+      if (revision === fileRevision.current) setResult({ ...data, owner: user.uid });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not assess resume.");
+      if (revision === fileRevision.current) {
+        setError(err instanceof Error ? err.message : "Could not assess resume.");
+      }
     } finally {
       window.clearInterval(timer);
       setStage("");
