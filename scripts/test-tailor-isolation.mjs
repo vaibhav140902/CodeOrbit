@@ -348,6 +348,8 @@ for (const heading of [
   "Open Source Projects Completed", "Projects/Coursework (2020 – 2021)",
   "3. Selected Projects", "Personal Projects (Jan 2020 to Present)", "Academic | Projects",
   "Student Project Details", "Course Project Report", "Project\nExperience",
+  "Open Source Project Experience", "Open Source Project\nExperience",
+  "Open Source Projects\nExperience", "Community Project\nExperience",
   "Academic Project\r\nEXPERIENCE:", "Projects\nExperience", "Academic Projects | Library | Jul 2020 – Dec 2020",
   "3. Project\nExperience", "Student Intern Projects | Library | Jul 2020 – Dec 2020",
   "Academic Projects | Library\n| Jul 2020 – Dec 2020", "Projects\n| Library | Jul 2020 – Dec 2020",
@@ -417,8 +419,15 @@ test("keep a dated Projects role even when the employer is also a project keywor
 
 // Classic can wrap before the employer, the dates, or both. A 119–120
 // character employer occupies its own line without a leading separator.
-for (const [role, company, beforeCompany, beforeDates] of [
+for (const [role, company, beforeCompany, beforeDates, numeric = false] of [
   ["Intern - Special Projects", position.company, " | ", " | "],
+  ["Assistant Manager - Projects", position.company, " | ", " | "],
+  ["Associate Director of Projects", position.company, " | ", " | "],
+  ["Head of Projects", position.company, " | ", " | ", true],
+  ["Intern - Special Projects", "Fictional Elm ".padEnd(92, "X"), " | ", "\n| "],
+  ["Intern - Special Projects", "Fictional Elm ".padEnd(93, "X"), "\n| ", " | "],
+  ["Intern - Special Projects", "Fictional Elm ".padEnd(110, "X"), "\n| ", "\n| "],
+  ["Intern - Special Projects", "Fictional Elm ".padEnd(120, "X"), "\n", "\n| "],
   ["Head of Projects", position.company, " | ", " | "],
   ["Head of Projects", "Fictional Elm ".repeat(7).trim(), " | ", "\n| "],
   ...[83, 104].map(n => ["W".repeat(n), "Demo Projects", " | ", "\n| "]),
@@ -426,9 +435,15 @@ for (const [role, company, beforeCompany, beforeDates] of [
   ["Software Developer", "Demo " + "W".repeat(89) + " Projects", "\n| ", "\n| "],
   ["Software Developer", "Demo " + "W".repeat(106) + " Projects", "\n", "\n| "],
 ]) {
-  test(`Classic retains both jobs with role ${role.slice(0, 24)} (${role.length}) and employer length ${company.length}`, async () => {
+  test(`Classic retains both jobs with role ${role} and employer length ${company.length}${numeric ? " (MM/YYYY)" : ""}`, async () => {
     const first = { ...position, role, company };
     const second = { ...earlier, role: "Research Intern", company: "Demo Willow" };
+    if (numeric) {
+      first.startDate = "01/2024";
+      first.endDate = "05/2024";
+      second.startDate = "05/2023";
+      second.endDate = "10/2023";
+    }
     const rows = role + beforeCompany + company + beforeDates + first.startDate + " – " + first.endDate +
       "\nBuilt library search.\n" + second.role + " | " + second.company + " | " + second.startDate + " – " + second.endDate;
     const source = { ...input, resumeText: input.resumeText + "\nEXPERIENCE\n" + rows };

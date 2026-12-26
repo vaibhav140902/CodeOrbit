@@ -240,13 +240,26 @@ function employmentRows(source: string): string[] {
   let inWork = false;
   let previousProjectHeading = false;
   const lines = source.split(/[\r\n]+/);
-  const classicDates = /^\s*(?:[a-z]+ )?\d{4}\s+–\s+(?:(?:[a-z]+ )?\d{4}|present|current|now)\s*$/i;
+  const classicDates = /^\s*(?:[a-z]+ |(?:0?[1-9]|1[0-2])\/)?\d{4}\s+–\s+(?:(?:[a-z]+ |(?:0?[1-9]|1[0-2])\/)?\d{4}|present|current|now)\s*$/i;
+  // ClassicJobHeading wraps whole fields. Look ahead only for the employer,
+  // optional location and final dates. Keep evidence on its original lines.
+  function hasClassicRecord(index: number, fields: string[]): boolean {
+    const parts = fields.slice();
+    while (parts.length < 4 && !classicDates.test(parts.at(-1) ?? "")) {
+      const next = (lines[++index] ?? "").trim();
+      if (next.startsWith("|")) parts.push(...next.slice(1).split("|"));
+      else if (parts.length === 1 && next.length >= 119 && next.length <= 120) parts.push(next);
+      else return false;
+    }
+    return (parts.length === 3 || parts.length === 4) && classicDates.test(parts.at(-1) ?? "") &&
+      parts.slice(1, -1).every(part => Boolean(employmentText(part)));
+  }
   for (const [index, raw] of lines.entries()) {
     const line = employmentText(raw);
     if (!line) continue;
     // PDF extraction can split "Project Experience" across two lines.
     const wrappedProject = previousProjectHeading && line === "experience";
-    previousProjectHeading = /^projects?$/.test(line.replace(/^\d+ /, "").replace(projectPrefix, ""));
+    previousProjectHeading = /\bprojects?$/.test(line) && projects.test(line.replace(/^\d+ /, ""));
     if (wrappedProject) continue;
     // A count or date on "Projects (2)" or "Academic Projects | 2020–2021"
     // must still end the work section. Only simplify the section label, never
@@ -268,16 +281,12 @@ function employmentRows(source: string): string[] {
     const qualifiedProject = !datedRow && (
       isProjectHeading(topic) || isProjectHeading(label) || titledProjects
     );
-    // Classic may print "| dates" on the next line. Use that continuation
-    // only for section detection. Keep the original rows for evidence checks.
     const fields = raw.split("|");
     const next = (lines[index + 1] ?? "").trim();
     const wrappedDates = next.startsWith("|") && classicDates.test(next.slice(1));
-    const datedClassic = (fields.length === 3 && classicDates.test(fields[2] ?? "")) ||
-      (fields.length === 2 && wrappedDates);
-    const classicRole = inWork && datedClassic && projects.test(label) &&
-      /^(?:intern|head|manager|lead|director|engineer|analyst|coordinator)\s+(?:of|[-–—])\s+/i.test(raw.trim()) &&
-      !isProjectHeading(label) && Boolean(employmentText(fields[1] ?? ""));
+    const classicRole = inWork && projects.test(label) && !isProjectHeading(label) &&
+      /(?:^|\s)(?:intern|head|manager|lead|director|engineer|analyst|coordinator)\s+(?:of|[-–—])\s+/i.test(fields[0] ?? "") &&
+      hasClassicRecord(index, fields);
     // ClassicJobHeading omits the leading "| " only for a 119–120
     // character employer. Never let a company override a section label.
     const bareCompany = fields.length === 1 && raw.trim().length >= 119 && raw.trim().length <= 120 &&
