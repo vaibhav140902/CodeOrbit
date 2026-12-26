@@ -1,0 +1,451 @@
+// Run with node --test scripts/test-tailor-isolation.mjs (Node 22.13+).
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+
+const source = readFileSync(new URL("../apps/web/src/lib/server/resume/tailor-service.ts", import.meta.url), "utf8");
+const input = {
+  resumeText: "Mira Demo built a Java and SQL library project with search, borrowing and return features.",
+  jobDescription: "Backend developer working with Java, SQL and Redis services.",
+  targetRole: "backend",
+};
+
+function sampleResult() {
+  return {
+    atsScoreBefore: 40, atsScoreAfter: 50,
+    matchedKeywords: ["Java", "SQL"], missingKeywords: ["Redis"], topFixes: ["Keep the project visible."],
+    resume: {
+      header: { fullName: "Mira Demo", email: "mira@example.invalid" },
+      education: [], experience: [],
+      skills: [{ category: "Languages", items: ["Java", "SQL"] }],
+      projects: [{ name: "Library", techStack: ["Java"], bullets: ["Built library search."] }],
+    },
+  };
+}
+
+// Exercise the service with synthetic storage and model responses. No live environment or network.
+function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedResult, modifyRetry = () => {}) {
+  const jobs = new Map();
+  const shared = new Map();
+  let calls = 0;
+  class V2Error extends Error {
+    constructor(message, status) {
+      super(message);
+      this.status = status;
+    }
+  }
+  const context = {
+    V2Error, AbortSignal,
+    process: { env: { NODE_ENV: persistent ? "production" : "test", GEMINI_API_KEY: "fixture" } },
+    digest: value => createHash("sha256").update(value).digest("hex"),
+    eq: encodeURIComponent,
+    hasSupabaseEnv: () => persistent,
+    listActiveGrants: async () => [],
+    ROLE_OPTIONS: [],
+    TailorResponseSchema: { safeParse: data => ({ success: true, data }) },
+    async store(path, options) {
+      if (path.startsWith("v2_jobs?")) return [];
+      if (options) {
+        const row = JSON.parse(options.body);
+        shared.set(row.cache_key, row);
+        return [];
+      }
+      const key = path.match(/cache_key=eq\.([^&]+)/)?.[1];
+      return shared.has(key) ? [shared.get(key)] : [];
+    },
+    async rpc(name, args) {
+      if (name === "v2_reserve_job") {
+        const id = JSON.stringify([args.p_owner, args.p_key]);
+        if (storedResult) return { id, status: "complete", result: storedResult, acquired: false };
+        if (jobs.has(id)) return { id, status: "complete", result: jobs.get(id), acquired: false };
+        return { id, status: "pending", acquired: true };
+      }
+      assert.equal(name, "v2_finish_job");
+      if (args.p_success) jobs.set(args.p_id, args.p_result);
+    },
+    async fetch() {
+      calls++;
+      if (failFirst && calls === 1) return { ok: false };
+      const output = sampleResult();
+      output.topFixes = ["feedback-" + calls];
+      if (calls === 1) modifyFirst(output);
+      else modifyRetry(output);
+      const text = JSON.stringify(output);
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
+    },
+  };
+  const js = stripTypeScriptTypes(source).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
+  return runInNewContext(js + "\ntailorResumeWithAi", context);
+}
+
+for (const persistent of [false, true]) {
+  test("model outage leaves no reusable " + (persistent ? "database" : "local") + " result", async () => {
+    const tailor = fixture(persistent, true);
+    await assert.rejects(tailor("retry", input), { status: 503 });
+    const retry = await tailor("retry", input);
+    assert.equal(retry.cached, false);
+    assert.equal(retry.topFixes[0], "feedback-2");
+  });
+
+  test("identical inputs stay private to each " + (persistent ? "database" : "local") + " owner", async () => {
+    const tailor = fixture(persistent);
+    const first = await tailor("first", input);
+    const second = await tailor("second", input);
+    assert.equal(first.cached, false);
+    assert.equal(second.cached, false);
+    assert.notEqual(first.topFixes[0], second.topFixes[0]);
+    for (const [owner, result] of [["first", first], ["second", second]]) {
+      const repeat = await tailor(owner, input);
+      assert.equal(repeat.cached, true);
+      assert.equal(repeat.topFixes[0], result.topFixes[0]);
+      if (!persistent) {
+        assert.equal(repeat.entitlement.freeRemaining, 0);
+        await assert.rejects(tailor(owner, { ...input, targetRole: "sde" }), { status: 402 });
+      }
+    }
+  });
+}
+
+for (const [field, invent] of [
+  ["skill", result => result.resume.skills[0].items.push("Redis")],
+  ["match", result => result.matchedKeywords.push("Redis")],
+  ["match absent from JD", result => result.matchedKeywords.push("library")],
+  ["skill heading", result => { result.resume.skills[0].category = "Redis"; }],
+  ["project stack", result => result.resume.projects[0].techStack.push("Redis")],
+  ["summary", result => { result.resume.summary = "Built Redis caching."; result.missingKeywords = []; }],
+  ["bullet", result => result.resume.projects[0].bullets.push("Added REDIS caching.")],
+  ["metric", result => result.resume.projects[0].bullets.push("Reduced latency by 73%.")],
+]) {
+  test("reject unsupported " + field + " before saving or using a free run", async () => {
+    for (const persistent of [false, true]) {
+      const tailor = fixture(persistent, false, invent);
+      await assert.rejects(tailor("mira", input), { status: 422 });
+      const retry = await tailor("mira", input);
+      assert.equal(retry.cached, false);
+      assert.equal(retry.missingKeywords.join(), "Redis");
+      assert.equal((await tailor("mira", input)).cached, true);
+    }
+  });
+}
+
+test("recheck a previously completed job before returning it", async () => {
+  const stale = sampleResult();
+  stale.resume.skills[0].items.push("Redis");
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", input), { status: 422 });
+});
+
+test("respect complete technology names and punctuation", async () => {
+  for (const [actual, invented] of [["JavaScript", "Java"], ["NoSQL", "SQL"], ["C++", "C"], ["C", "C#"]]) {
+    const tailor = fixture(false, false, result => {
+      result.resume.skills[0].items = [actual, invented];
+      result.resume.projects = [];
+      result.matchedKeywords = [];
+    });
+    await assert.rejects(tailor("mira", {
+      ...input, resumeText: input.resumeText.replace("Java and SQL", actual),
+    }), { status: 422 });
+  }
+  const withTools = fixture(false, false, result => {
+    result.resume.skills[0].items.push("C++", "C#", ".NET", "Node.js", "Spring Boot");
+  });
+  const valid = await withTools("mira", {
+    ...input, resumeText: input.resumeText + " Skills: C++, C#, .NET, Node.js, Spring\nBoot.",
+  });
+  assert.equal(valid.cached, false);
+});
+
+const position = {
+  company: "Fictional Maple Works", role: "Software Intern", startDate: "Jan 2021", endDate: "May 2024",
+  bullets: ["Built library search."],
+};
+const withJob = {
+  ...input,
+  resumeText: input.resumeText + "\nExperience\nSoftware Intern at Fictional Maple Works | January 2021 – May 2024\nBuilt library search.",
+};
+
+for (const persistent of [false, true]) {
+  test("project-only CV rejects invented employment and can retry " + (persistent ? "with jobs" : "locally"), async () => {
+    const tailor = fixture(persistent, false, result => result.resume.experience.push(position));
+    await assert.rejects(tailor("mira", input), { status: 422 });
+    const retry = await tailor("mira", input);
+    assert.equal(retry.cached, false);
+    assert.equal(retry.resume.experience.length, 0);
+    assert.equal(retry.topFixes[0], "feedback-2");
+    assert.equal((await tailor("mira", input)).cached, true);
+  });
+}
+
+test("do not return invented employment from an earlier completed job", async () => {
+  const stale = sampleResult();
+  stale.resume.experience.push(position);
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", input), { status: 422 });
+});
+
+test("require employer, role and dates from the same position, even when the JD offers a match", async () => {
+  const source = {
+    ...withJob,
+    resumeText: withJob.resumeText + "\nFictional Oak Labs | Developer | Jun 2024 to Present",
+    jobDescription: input.jobDescription + " Developer at Fictional Oak Labs, Feb 2021 to Present.",
+  };
+  for (const change of [
+    { company: "Fictional Oak Labs" }, { role: "Developer" }, { startDate: "Feb 2021" },
+    { endDate: "Present" }, { location: "London" }, { startDate: "Jun 2024", endDate: "Present" },
+  ]) {
+    const tailor = fixture(false, false, result => result.resume.experience.push({ ...position, ...change }));
+    await assert.rejects(tailor("mira", source), { status: 422 });
+  }
+});
+
+test("allow source-backed experience including full month names, wrapped headers and ongoing roles", async () => {
+  const jobs = [position, {
+    ...position, company: "Fictional Oak Labs", role: "Developer", location: "Remote",
+    startDate: "Jun 2024", endDate: "Present",
+  }];
+  const source = { ...withJob, resumeText: withJob.resumeText + "\nFictional Oak Labs | Remote\nDeveloper | June 2024 to Present" };
+  const tailor = fixture(true, false, result => result.resume.experience.push(...jobs));
+  assert.equal((await tailor("mira", source)).resume.experience.length, 2);
+  assert.equal((await tailor("mira", source)).cached, true);
+});
+
+test("do not carry a date range into the next dated row", async () => {
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nExperience\nDeveloper | Fictional Oak Labs | Jan 2021 to May 2024\nSoftware Intern | Fictional Maple Works | Jun 2024 to Present",
+  };
+  const tailor = fixture(false, false, result => result.resume.experience.push(position));
+  await assert.rejects(tailor("mira", source), { status: 422 });
+});
+
+const earlier = { ...position, startDate: "Jul 2020", endDate: "Dec 2020" };
+const wrapped = {
+  ...input,
+  resumeText: input.resumeText + "\nExperience\nDeveloper | Fictional Oak Labs | Jan 2021 – May 2024\nSoftware Intern | Fictional Maple Works\nJul 2020 – Dec 2020",
+};
+
+for (const persistent of [false, true]) {
+  test("wrapped position cannot inherit preceding dates " + (persistent ? "with jobs" : "locally"), async () => {
+    const tailor = fixture(persistent, false, result => result.resume.experience.push(position));
+    await assert.rejects(tailor("mira", wrapped), { status: 422 });
+    const retry = await tailor("mira", wrapped);
+    assert.equal(retry.cached, false);
+    assert.equal(retry.topFixes[0], "feedback-2");
+    assert.equal((await tailor("mira", wrapped)).cached, true);
+  });
+}
+
+test("recheck wrapped employment dates on completed jobs", async () => {
+  const stale = sampleResult();
+  stale.resume.experience.push(position);
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", wrapped), { status: 422 });
+});
+
+test("allow each position's own dates on wrapped, inline and date-first headings", async () => {
+  const first = { ...position, role: "Developer", company: "Fictional Oak Labs" };
+  for (const resumeText of [
+    wrapped.resumeText,
+    wrapped.resumeText.replace("Works\nJul", "Works | Jul"),
+    wrapped.resumeText.replace("Software Intern | Fictional Maple Works\nJul 2020 – Dec 2020",
+      "Jul 2020 – Dec 2020 | Software Intern | Fictional Maple Works"),
+  ]) {
+    const tailor = fixture(false, false, result => result.resume.experience.push(first, earlier));
+    const result = await tailor("mira", { ...input, resumeText });
+    assert.equal(result.resume.experience[1].startDate, "Jul 2020");
+  }
+});
+
+test("a separate date line belongs to the preceding job, not the next heading", async () => {
+  const source = { ...wrapped, resumeText: wrapped.resumeText.replace("Labs | Jan", "Labs\nJan") };
+  const wrong = fixture(false, false, result => result.resume.experience.push(position));
+  await assert.rejects(wrong("mira", source), { status: 422 });
+  const correct = fixture(false, false, result => result.resume.experience.push(earlier));
+  assert.equal((await correct("mira", source)).resume.experience[0].startDate, earlier.startDate);
+});
+
+test("an undated heading cannot take the next job's leading dates", async () => {
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nExperience\nSoftware Intern | Fictional Maple Works\nJan 2021 – May 2024 | Developer | Fictional Oak Labs",
+  };
+  const wrong = fixture(false, false, result => result.resume.experience.push(position));
+  await assert.rejects(wrong("mira", source), { status: 422 });
+});
+
+const projectRow = "Developer | Library | Jul 2020 – Dec 2020";
+const projectJob = { ...earlier, role: "Developer", company: "Library" };
+const projectOnly = {
+  ...input,
+  resumeText: input.resumeText + "\nAcademic Projects\n" + projectRow + "\nBuilt library search.\nNo employment history.",
+};
+
+for (const persistent of [false, true]) {
+  test("dated academic project cannot spend a run as employment " + (persistent ? "with jobs" : "locally"), async () => {
+    const tailor = fixture(persistent, false, result => result.resume.experience.push(projectJob));
+    await assert.rejects(tailor("mira", projectOnly), { status: 422 });
+    const retry = await tailor("mira", projectOnly);
+    assert.equal(retry.cached, false);
+    assert.equal(retry.topFixes[0], "feedback-2");
+    assert.equal(retry.resume.experience.length, 0);
+    assert.equal(retry.resume.projects[0].name, "Library");
+    const repeat = await tailor("mira", projectOnly);
+    assert.equal(repeat.cached, true);
+    assert.equal(repeat.resume.experience.length, 0);
+  });
+}
+
+test("recheck project headings on previously completed jobs", async () => {
+  const stale = sampleResult();
+  stale.resume.experience.push(projectJob);
+  await assert.rejects(fixture(true, false, undefined, stale)("mira", projectOnly), { status: 422 });
+});
+
+test("separate work evidence from other dated entries in a mixed CV", async () => {
+  for (const heading of ["ACADEMIC PROJECTS:", "Personal Projects", "Project Experience", "Education", "Projects"]) {
+    const mixed = { ...input, resumeText: withJob.resumeText + "\n" + heading + "\n" + projectRow };
+    const wrong = fixture(false, false, result => result.resume.experience.push(projectJob));
+    await assert.rejects(wrong("mira", mixed), { status: 422 });
+    const real = fixture(false, false, result => result.resume.experience.push(position));
+    assert.equal((await real("mira", mixed)).resume.experience[0].company, position.company);
+  }
+});
+
+test("the same row under a genuine employment heading is valid after projects", async () => {
+  for (const heading of ["Experience", "WORK EXPERIENCE:", "Employment History", "Internships"]) {
+    const source = { ...input, resumeText: input.resumeText + "\nProjects\nJava search\n" + heading + "\n" + projectRow };
+    const tailor = fixture(false, false, result => result.resume.experience.push(projectJob));
+    assert.equal((await tailor("mira", source)).resume.experience[0].company, projectJob.company);
+  }
+});
+
+test("do not infer employment from an unlabeled row or across separate sections", async () => {
+  for (const suffix of [
+    "No employment history.\n" + projectRow,
+    "Experience\nDeveloper | Library\nProjects\nCoursework\nInternships\nJul 2020 – Dec 2020",
+  ]) {
+    const tailor = fixture(false, false, result => result.resume.experience.push(projectJob));
+    await assert.rejects(tailor("mira", { ...input, resumeText: input.resumeText + "\n" + suffix }), { status: 422 });
+  }
+});
+
+test("a Project Manager job is not a projects section", async () => {
+  const source = { ...withJob, resumeText: withJob.resumeText.replace("Software Intern", "Project Manager") };
+  const tailor = fixture(false, false, result => result.resume.experience.push({ ...position, role: "Project Manager" }));
+  assert.equal((await tailor("mira", source)).resume.experience[0].role, "Project Manager");
+});
+
+for (const heading of [
+  "Project Details", "Academic Project Details", "Final Year Project Details", "Project Highlights",
+  "3. PROJECT DETAILS (B.Tech)", "Capstone Project Highlights & Coursework", "Project Overview: Library",
+  "Academic Projects (2020)", "Projects (2)", "Academic Projects | 2020–2021",
+  "Projects & Coursework", "Academic Projects (Summer 2020)", "Academic Projects (B.Tech)",
+  "Projects and Training", "Selected Projects – Final Semester", "Personal Projects [Java]",
+  "Projects/Coursework", "Projects / Coursework", "Capstone Projects (B.Tech)",
+  "Projects Undertaken", "Major Projects Undertaken (B.Tech)", "Capstone Projects & Training",
+  "Projects Completed", "Academic Projects Completed", "Portfolio Projects (B.Tech)",
+  "PROJECTS BUILT DURING COLLEGE", "Open Source Projects (GitHub)", "Selected Projects for 2025",
+  "Open Source Projects Completed", "Projects/Coursework (2020 – 2021)",
+  "3. Selected Projects", "Personal Projects (Jan 2020 to Present)", "Academic | Projects",
+  "Student Project Details", "Course Project Report", "Project\nExperience",
+  "Academic Project\r\nEXPERIENCE:", "Projects\nExperience", "Academic Projects | Library | Jul 2020 – Dec 2020",
+  "3. Project\nExperience", "Student Intern Projects | Library | Jul 2020 – Dec 2020",
+  "Academic Projects | Library\n| Jul 2020 – Dec 2020", "Projects\n| Library | Jul 2020 – Dec 2020",
+  "Project Details | Library\n| Jul 2020 – Dec 2020", "Academic Projects\n| Jul 2020 – Dec 2020",
+]) {
+  test("stop employment evidence at " + heading, async () => {
+    const mixed = { ...input, resumeText: withJob.resumeText + "\n" + heading + "\n" + projectRow };
+    for (const persistent of [false, true]) {
+      const tailor = fixture(persistent, false, result => result.resume.experience.push(position, projectJob),
+        undefined, result => result.resume.experience.push(position));
+      await assert.rejects(tailor("mira", mixed), { status: 422 });
+      const retry = await tailor("mira", mixed);
+      assert.equal(retry.cached, false);
+      assert.deepEqual(structuredClone(retry.resume.experience), [position]);
+      assert.equal(retry.resume.projects[0].name, "Library");
+      const cached = await tailor("mira", mixed);
+      assert.equal(cached.cached, true);
+      assert.deepEqual(structuredClone(cached.resume.experience), [position]);
+      assert.equal(cached.resume.projects[0].name, "Library");
+    }
+
+    const stale = sampleResult();
+    stale.resume.experience.push(projectJob);
+    await assert.rejects(fixture(true, false, undefined, stale)("mira", mixed), { status: 422 });
+    const valid = fixture(true, false, result => result.resume.experience.push(position));
+    assert.equal((await valid("mira", mixed)).resume.experience[0].company, position.company);
+  });
+}
+
+test("keep a wrapped Project Manager role when employment resumes after project details", async () => {
+  const mixed = { ...input, resumeText: input.resumeText +
+    "\nProject Details\n" + projectRow + "\nWork Experience\nProject Manager\nFictional Maple Works\nJan 2021 – May 2024" };
+  const manager = { ...position, role: "Project Manager" };
+  const tailor = fixture(false, false, result => result.resume.experience.push(manager));
+  assert.deepEqual(structuredClone((await tailor("mira", mixed)).resume.experience), [manager]);
+});
+
+test("keep a real Project Manager role and an employer ending in Projects", async () => {
+  const job = { ...position, role: "Project Manager", company: "Demo Projects" };
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nWork Experience\nProject Manager | Demo Projects | Jan 2021 – May 2024",
+  };
+  const tailor = fixture(false, false, result => result.resume.experience.push(job));
+  assert.equal((await tailor("mira", source)).resume.experience[0].company, job.company);
+});
+
+test("project mentions in prose must not hide a later real job", async () => {
+  const mixed = { ...withJob, resumeText: withJob.resumeText +
+    "\n• Presented project details.\nShared project highlights\n• Delivered projects on time\nManaged projects and teams\nManaged projects (Java)" +
+    "\nManaged projects (Java).\nManaged projects and teams.\nManaged projects & teams." +
+    "\nProject Manager | Demo Projects | Jul 2020 – Dec 2020" };
+  const job = { ...earlier, role: "Project Manager", company: "Demo Projects" };
+  const tailor = fixture(false, false, result => result.resume.experience.push(position, job));
+  assert.equal((await tailor("mira", mixed)).resume.experience.length, 2);
+});
+
+test("keep a dated Projects role even when the employer is also a project keyword", async () => {
+  const job = { ...position, role: "Projects Lead", company: "Demo Projects" };
+  const source = {
+    ...input,
+    resumeText: input.resumeText + "\nExperience\nProjects Lead | Demo Projects | Jan 2021 – May 2024",
+  };
+  const tailor = fixture(false, false, result => result.resume.experience.push(job));
+  assert.equal((await tailor("mira", source)).resume.experience[0].role, job.role);
+});
+
+// Classic can wrap before the employer, the dates, or both. A 119–120
+// character employer occupies its own line without a leading separator.
+for (const [role, company, beforeCompany, beforeDates] of [
+  ["Intern - Special Projects", position.company, " | ", " | "],
+  ["Head of Projects", position.company, " | ", " | "],
+  ["Head of Projects", "Fictional Elm ".repeat(7).trim(), " | ", "\n| "],
+  ...[83, 104].map(n => ["W".repeat(n), "Demo Projects", " | ", "\n| "]),
+  ["W".repeat(105), "Demo Projects", "\n| ", " | "],
+  ["Software Developer", "Demo " + "W".repeat(89) + " Projects", "\n| ", "\n| "],
+  ["Software Developer", "Demo " + "W".repeat(106) + " Projects", "\n", "\n| "],
+]) {
+  test(`Classic retains both jobs with role ${role.slice(0, 24)} (${role.length}) and employer length ${company.length}`, async () => {
+    const first = { ...position, role, company };
+    const second = { ...earlier, role: "Research Intern", company: "Demo Willow" };
+    const rows = role + beforeCompany + company + beforeDates + first.startDate + " – " + first.endDate +
+      "\nBuilt library search.\n" + second.role + " | " + second.company + " | " + second.startDate + " – " + second.endDate;
+    const source = { ...input, resumeText: input.resumeText + "\nEXPERIENCE\n" + rows };
+    for (const jobs of [[first, second], [second]]) {
+      const tailor = fixture(false, false, result => result.resume.experience.push(...jobs));
+      const fresh = await tailor("mira", source);
+      assert.deepEqual(structuredClone(fresh.resume.experience), jobs);
+      assert.equal(fresh.cached, false);
+      assert.equal(fresh.entitlement.freeRemaining, 0);
+      assert.equal((await tailor("mira", source)).cached, true);
+    }
+    for (const job of [{ ...first, company: second.company }, { ...second, startDate: first.startDate }]) {
+      const tailor = fixture(false, false, result => result.resume.experience.push(job));
+      await assert.rejects(tailor("mira", source), { status: 422 });
+    }
+    const outside = { ...source, resumeText: source.resumeText.replace("EXPERIENCE", "PROJECTS") };
+    const invented = fixture(false, false, result => result.resume.experience.push(first));
+    await assert.rejects(invented("mira", outside), { status: 422 });
+  });
+}
