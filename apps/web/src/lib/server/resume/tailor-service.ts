@@ -230,7 +230,7 @@ function employmentRows(source: string): string[] {
   const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/u;
   // Strip only heading qualifiers. A sentence like "Presented project details"
   // and a wrapped role like "Project Manager" must stay in the employment row.
-  const projectPrefix = /^(?:(?:academic|student|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|portfolio) ){1,3}/;
+  const projectPrefix = /^(?:(?:academic|student|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|open source|community|list of|collection of|portfolio of|portfolio) ){1,3}/;
   const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|reports?|highlights?|overview|summary|description|showcase|profile))?$)/;
   const isProjectHeading = (title: string) => projectHeading.test(title.replace(projectPrefix, ""));
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
@@ -271,22 +271,29 @@ function employmentRows(source: string): string[] {
     // separates topics with or without spaces in extracted PDF text.
     const title = raw.normalize("NFKC").split(/[(&[/]|\s(?:and|[-–—])\s/i, 1)[0] ?? "";
     const topic = employmentText(title).replace(/^\d+ /, "");
-    // A title-cased subject can be unfamiliar ("Open Source Projects").
-    // Avoid absorbing a lowercase verb phrase like "Managed projects (Java)".
-    const titledProjects = /^(?:\d+[.)]?\s+)?(?:\p{Lu}[\p{L}-]*\s+){1,3}(?:Projects|PROJECTS)\b/u.test(title.trim());
+    // For unfamiliar title-cased qualifiers, check the entire remaining
+    // heading. "Campus Project Overview" qualifies, "Project Manager" and
+    // prose like "Shared project highlights" do not.
+    const subject = /^(?:\d+[.)]?\s+)?(?:\p{Lu}[\p{L}-]*\s+){1,3}((?:Projects?|PROJECTS?)\b[^|:]*)/u.exec(title.trim())?.[1];
+    const titledProjects = Boolean(subject && projectHeading.test(employmentText(subject)));
     // The topic may stop at the dash between dates in a job. Check the
     // full range only when it starts inside the topic, not in an annotation.
     const datedRow = /\b\d{4}\b/.test(topic) &&
       /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line);
-    const qualifiedProject = !datedRow && (
-      isProjectHeading(topic) || isProjectHeading(label) || titledProjects
-    );
+    // A dated annotation does not turn "Project Details" into a job.
+    const projectLabel = isProjectHeading(label) || titledProjects;
+    const qualifiedProject = (!datedRow && (isProjectHeading(topic) || projectLabel)) ||
+      (projectLabel && /\bproject \w+$/.test(label));
     const fields = raw.split("|");
     const next = (lines[index + 1] ?? "").trim();
     const wrappedDates = next.startsWith("|") && classicDates.test(next.slice(1));
-    const classicRole = inWork && projects.test(label) && !isProjectHeading(label) &&
-      /(?:^|\s)(?:intern|head|manager|lead|director|engineer|analyst|coordinator)\s+(?:of|[-–—])\s+/i.test(fields[0] ?? "") &&
-      hasClassicRecord(index, fields);
+    // A dated "role - Projects" or "role of Projects" record can use any
+    // job title. A section label alone cannot supply employment evidence.
+    const roleField = (fields[0] ?? "").trim();
+    const role = roleField.length <= 120 &&
+      /^(.+?)\s+(?:of|[-–—])\s+(?:\p{L}+\s+){0,2}projects?$/iu.exec(roleField)?.[1];
+    const classicRole = inWork && role && projects.test(label) && !isProjectHeading(label) &&
+      !endsWork(employmentText(role)) && hasClassicRecord(index, fields);
     // ClassicJobHeading omits the leading "| " only for a 119–120
     // character employer. Never let a company override a section label.
     const bareCompany = fields.length === 1 && raw.trim().length >= 119 && raw.trim().length <= 120 &&
