@@ -435,6 +435,45 @@ try {
     await page.evaluate(() => window.finishTailor());
     await page.getByRole("button", { name: "Generate ATS Resume" }).waitFor();
     await checkDraft(fictional);
+    // A read started before tailoring must not restore a spent run or hide a pass.
+    for (const hasPass of [false, true]) {
+      await page.evaluate(entitled => {
+        delete window.releaseOldEntitlement;
+        window.fetch = async (url, opts) => {
+          if (url === "/api/resume/tailor" && opts.method === "GET") {
+            return new Promise(resolve => {
+              window.releaseOldEntitlement = () => resolve(Response.json({
+                signedIn: true, entitled: false, planIds: [], freeRemaining: 1,
+              }));
+            });
+          }
+          const response = await window.testFetch(url, opts);
+          if (url === "/api/resume/tailor" && opts.method === "POST") {
+            return Response.json({
+              ...await response.json(),
+              entitlement: {
+                signedIn: true, entitled, planIds: entitled ? ["ats-pro"] : [], freeRemaining: 0,
+              },
+            });
+          }
+          return response;
+        };
+      }, hasPass);
+      await changeUser(hasPass ? "status-pass" : "status-free");
+      await page.waitForFunction(() => typeof window.releaseOldEntitlement === "function");
+      await click("Paste / edit text");
+      await resume.fill(fictional);
+      await jd.fill("j".repeat(40));
+      await click("Generate ATS Resume");
+      const currentStatus = page.getByText(hasPass ? /Pass active/ : /Free JD runs remaining: 0/);
+      await currentStatus.waitFor();
+      await page.evaluate(async () => {
+        window.releaseOldEntitlement();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      assert.equal(await currentStatus.isVisible(), true, "An old response replaced the latest ATS status");
+    }
+
     await page.close();
     console.log("PASS studio draft lifecycle at", width);
   }

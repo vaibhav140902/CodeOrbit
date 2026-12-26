@@ -81,10 +81,12 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   const [exportingKind, setExportingKind] = useState<"pdf" | "docx" | null>(null);
   const pendingExport = useRef<AbortController | null>(null);
   const draftRevision = useRef(0);
+  const entitlementRevision = useRef(0);
   // The studio remounts on Clear and viewer changes. Cancel before the next
   // viewer can receive a file, including while a token or blob is pending.
   useLayoutEffect(() => () => {
     draftRevision.current++;
+    entitlementRevision.current++;
     pendingExport.current?.abort();
   }, [user?.uid]);
   const [copiedLatex, setCopiedLatex] = useState<boolean>(false);
@@ -104,6 +106,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   }, [user]);
 
   const refreshEntitlement = useCallback(async () => {
+    const revision = ++entitlementRevision.current;
     try {
       const headers = await getBearerHeaders();
       const res = await fetch("/api/resume/tailor", {
@@ -113,7 +116,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       });
       if (!res.ok) return;
       const data = (await res.json()) as EntitlementState;
-      setEntitlement(data);
+      if (revision === entitlementRevision.current) setEntitlement(data);
     } catch {
       // Passive status fetch must never surface an initial load error banner.
     }
@@ -186,6 +189,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   };
 
   function requestReauthentication() {
+    entitlementRevision.current++;
     pendingExport.current?.abort();
     setTailorResult(null);
     setEntitlement(null);
@@ -237,10 +241,12 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
         requestReauthentication();
         return;
       }
-      if (revision !== draftRevision.current) {
-        if (data.entitlement) setEntitlement(data.entitlement);
-        return;
+      // A completed run reports the new allowance. Ignore older status reads.
+      if (res.ok && data.entitlement) {
+        entitlementRevision.current++;
+        setEntitlement(data.entitlement);
       }
+      if (revision !== draftRevision.current) return;
       if (res.status === 402) {
         setUpgradeOpen(true);
         setStatusMessage(
@@ -254,9 +260,6 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       }
 
       setTailorResult({ owner: user.uid, data });
-      if (data.entitlement) {
-        setEntitlement(data.entitlement);
-      }
       setStatusMessage(
         data.cached
           ? "Loaded exact match from SHA-256 cache (zero extra usage)."
