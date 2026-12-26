@@ -179,3 +179,17 @@ for (const experience of [
     "application/json", resume.header.fullName, experience);
 }
 console.log("PASS Classic employment field order");
+
+// A standalone employer can look like a Projects heading and hide the next
+// job too. Check actual extracted lines before whitespace normalization.
+const title = "Data Analytics Intern - Transit Reporting System";
+for (const role of [title, title + "s", "W".repeat(120)]) {
+  const job = { ...internship, role, company: "Demo Projects" };
+  const experience = [job, earlier];
+  const parsed = await post(JSON.stringify({ ...payload, resume: { ...resume, experience } }), 200,
+    "application/json", resume.header.fullName, experience);
+  const row = parsed.text.split(/\r?\n/).find(line => line.includes(job.company));
+  assert.ok(row && (row.includes(role) || row.trim() === "| Demo Projects | Jan 2024 – May 2024"),
+    "Classic isolated the employer for a " + role.length + "-character role");
+}
+console.log("PASS Classic employment boundaries across long titles");

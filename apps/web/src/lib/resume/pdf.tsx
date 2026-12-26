@@ -140,6 +140,21 @@ function ClassicLine({ value, bold = false }: { value: string; bold?: boolean })
   );
 }
 
+// Keep fields whole within ClassicLine's 120-character budget. A lone
+// employer like "Demo Projects" can otherwise end the ATS work section.
+// Keep the separator on continuations and the date range last.
+function ClassicJobHeading({ job }: { job: ResumeData["experience"][number] }) {
+  const lines = [job.role];
+  for (const field of [job.company, job.location, `${job.startDate} – ${job.endDate}`]) {
+    if (!field) continue;
+    const last = lines.length - 1;
+    const joined = `${lines[last]} | ${field}`;
+    if (joined.length <= 120) lines[last] = joined;
+    else lines.push(field.length <= 118 ? `| ${field}` : field);
+  }
+  return lines.map((line, index) => <ClassicLine key={index} value={line} bold={index === 0} />);
+}
+
 function ResumePdfDocument({ resume, template }: { resume: ResumeData; template: TemplateId }) {
   const styles = createStyles(template);
   // Keep the original heading for short names. Beyond 28 characters,
@@ -215,12 +230,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
                   // together before the dates, even near a page break.
                   <View wrap={false}>
                     {exp.role.length > 48 || exp.company.length > 48 || (exp.location?.length ?? 0) > 48 ? (
-                      <>
-                        <ClassicLine value={exp.role} bold />
-                        <ClassicLine value={exp.company} />
-                        {exp.location && <ClassicLine value={exp.location} />}
-                        <Text style={styles.dateText}>{exp.startDate} – {exp.endDate}</Text>
-                      </>
+                      <ClassicJobHeading job={exp} />
                     ) : (
                       <Text hyphenationCallback={word => [word]}>
                         <Text style={styles.bold}>{exp.role}</Text>
