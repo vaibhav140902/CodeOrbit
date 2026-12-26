@@ -113,15 +113,62 @@ function createStyles(template: TemplateId) {
   });
 }
 
+// A4 leaves 523 pt after margins. At 8.5 pt Courier, 96 characters
+// occupy 489.6 pt. Keep each URL together and never insert a hyphen.
+function ClassicLinks({ links }: { links: (string | undefined)[] }) {
+  return links.map((link, index) => link ? (
+    <Text key={index} wrap={false} hyphenationCallback={word => [word]}
+      style={{ fontFamily: "Courier", fontSize: 8.5, color: "#52525B" }}>
+      {link.match(/.{1,96}/gu)?.join("\n")}
+    </Text>
+  ) : null);
+}
+
+// Courier uses 0.6 em per character. Fit up to 120 characters in 510 of
+// the available 523 pt so a copied value never gains a line break or hyphen.
+function classicFontSize(value: string, maximum: number) {
+  return Math.min(maximum, 510 / (0.6 * value.length));
+}
+
+function ClassicLine({ value, bold = false }: { value: string; bold?: boolean }) {
+  const fontSize = classicFontSize(value, bold ? 9.5 : 8.5);
+  return (
+    <Text wrap={false} hyphenationCallback={word => [word]}
+      style={{ fontFamily: bold ? "Courier-Bold" : "Courier", fontSize, color: bold ? "#141413" : "#52525B" }}>
+      {value}
+    </Text>
+  );
+}
+
+// Keep fields whole within ClassicLine's 120-character budget. A lone
+// employer like "Demo Projects" can otherwise end the ATS work section.
+// Keep the separator on continuations and the date range last.
+function ClassicJobHeading({ job }: { job: ResumeData["experience"][number] }) {
+  const lines = [job.role];
+  for (const field of [job.company, job.location, `${job.startDate} – ${job.endDate}`]) {
+    if (!field) continue;
+    const last = lines.length - 1;
+    const joined = `${lines[last]} | ${field}`;
+    if (joined.length <= 120) lines[last] = joined;
+    else lines.push(field.length <= 118 ? `| ${field}` : field);
+  }
+  return lines.map((line, index) => <ClassicLine key={index} value={line} bold={index === 0} />);
+}
+
 function ResumePdfDocument({ resume, template }: { resume: ResumeData; template: TemplateId }) {
   const styles = createStyles(template);
+  // Keep the original heading for short names. Beyond 28 characters,
+  // wide 18 pt glyphs can exceed the available width.
+  const fullName = resume.header.fullName;
+  const nameStyle = template === "classic" && fullName.length > 28
+    ? { ...styles.name, fontFamily: "Courier-Bold", fontSize: classicFontSize(fullName, 18), letterSpacing: 0 }
+    : styles.name;
+  const profileLinks = [resume.header.linkedin, resume.header.github, resume.header.portfolio];
   const contactItems = [
-    resume.header.email,
+    template === "classic" ? undefined : resume.header.email,
     resume.header.phone,
     resume.header.location,
-    resume.header.linkedin,
-    resume.header.github,
-    resume.header.portfolio,
+    ...(template === "classic" ? [] : profileLinks),
   ].filter(Boolean);
 
   const headerStyle =
@@ -135,8 +182,12 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
     <Document title={`${resume.header.fullName} — Resume`} author={resume.header.fullName}>
       <Page size="A4" style={styles.page}>
         <View style={headerStyle}>
-          <Text style={styles.name}>{resume.header.fullName}</Text>
-          <Text style={styles.contact}>{contactItems.join("  |  ")}</Text>
+          <Text style={nameStyle} hyphenationCallback={template === "classic" ? word => [word] : undefined}>
+            {fullName}
+          </Text>
+          {template === "classic" && <ClassicLine value={resume.header.email} />}
+          {contactItems.length > 0 && <Text style={styles.contact}>{contactItems.join("  |  ")}</Text>}
+          {template === "classic" && <ClassicLinks links={profileLinks} />}
         </View>
 
         {resume.summary ? (
@@ -174,18 +225,36 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
             <Text style={styles.sectionTitle}>Experience</Text>
             {resume.experience.map((exp, idx) => (
               <View key={idx} style={styles.itemBlock}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.bold}>{exp.role}</Text>
-                  <Text style={styles.dateText}>
-                    {exp.startDate} – {exp.endDate}
-                  </Text>
-                </View>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.italic}>
-                    {exp.company}
-                    {exp.location ? `, ${exp.location}` : ""}
-                  </Text>
-                </View>
+                {template === "classic" ? (
+                  // ATS closes a job at its date range. Keep all identifying fields
+                  // together before the dates, even near a page break.
+                  <View wrap={false}>
+                    {exp.role.length > 48 || exp.company.length > 48 || (exp.location?.length ?? 0) > 48 ? (
+                      <ClassicJobHeading job={exp} />
+                    ) : (
+                      <Text hyphenationCallback={word => [word]}>
+                        <Text style={styles.bold}>{exp.role}</Text>
+                        {" | "}{exp.company}{exp.location ? `, ${exp.location}` : ""}
+                        <Text style={styles.dateText}> | {exp.startDate} – {exp.endDate}</Text>
+                      </Text>
+                    )}
+                  </View>
+                ) : (
+                  <>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.bold}>{exp.role}</Text>
+                      <Text style={styles.dateText}>
+                        {exp.startDate} – {exp.endDate}
+                      </Text>
+                    </View>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.italic}>
+                        {exp.company}
+                        {exp.location ? `, ${exp.location}` : ""}
+                      </Text>
+                    </View>
+                  </>
+                )}
                 {exp.bullets.map((bullet, bIdx) => (
                   <View key={bIdx} style={styles.bulletRow}>
                     <Text style={styles.bulletDot}>-</Text>
@@ -202,13 +271,25 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
             <Text style={styles.sectionTitle}>Projects</Text>
             {resume.projects.map((proj, idx) => (
               <View key={idx} style={styles.itemBlock}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.bold}>
-                    {proj.name} | <Text style={styles.italic}>{proj.techStack.join(", ")}</Text>
-                  </Text>
-                  {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
-                </View>
-                {proj.repoUrl || proj.liveUrl ? (
+                {template === "classic" && proj.name.length > 48 ? (
+                  <>
+                    <ClassicLine value={proj.name} bold />
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.italic}>{proj.techStack.join(", ")}</Text>
+                      {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
+                    </View>
+                  </>
+                ) : (
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.bold}>
+                      {proj.name} | <Text style={styles.italic}>{proj.techStack.join(", ")}</Text>
+                    </Text>
+                    {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
+                  </View>
+                )}
+                {template === "classic" ? (
+                  <ClassicLinks links={[proj.repoUrl, proj.liveUrl]} />
+                ) : proj.repoUrl || proj.liveUrl ? (
                   <Text style={styles.dateText}>
                     {[proj.repoUrl, proj.liveUrl].filter(Boolean).join(" | ")}
                   </Text>
