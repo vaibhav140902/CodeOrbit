@@ -210,18 +210,41 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
             <Text style={styles.sectionTitle}>Experience</Text>
             {resume.experience.map((exp, idx) => (
               <View key={idx} style={styles.itemBlock}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.bold}>{exp.role}</Text>
-                  <Text style={styles.dateText}>
-                    {exp.startDate} – {exp.endDate}
-                  </Text>
-                </View>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.italic}>
-                    {exp.company}
-                    {exp.location ? `, ${exp.location}` : ""}
-                  </Text>
-                </View>
+                {template === "classic" ? (
+                  // ATS closes a job at its date range. Keep all identifying fields
+                  // together before the dates, even near a page break.
+                  <View wrap={false}>
+                    {exp.role.length > 48 || exp.company.length > 48 || (exp.location?.length ?? 0) > 48 ? (
+                      <>
+                        <ClassicLine value={exp.role} bold />
+                        <ClassicLine value={exp.company} />
+                        {exp.location && <ClassicLine value={exp.location} />}
+                        <Text style={styles.dateText}>{exp.startDate} – {exp.endDate}</Text>
+                      </>
+                    ) : (
+                      <Text hyphenationCallback={word => [word]}>
+                        <Text style={styles.bold}>{exp.role}</Text>
+                        {" | "}{exp.company}{exp.location ? `, ${exp.location}` : ""}
+                        <Text style={styles.dateText}> | {exp.startDate} – {exp.endDate}</Text>
+                      </Text>
+                    )}
+                  </View>
+                ) : (
+                  <>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.bold}>{exp.role}</Text>
+                      <Text style={styles.dateText}>
+                        {exp.startDate} – {exp.endDate}
+                      </Text>
+                    </View>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.italic}>
+                        {exp.company}
+                        {exp.location ? `, ${exp.location}` : ""}
+                      </Text>
+                    </View>
+                  </>
+                )}
                 {exp.bullets.map((bullet, bIdx) => (
                   <View key={bIdx} style={styles.bulletRow}>
                     <Text style={styles.bulletDot}>-</Text>

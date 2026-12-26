@@ -14,7 +14,7 @@ const resume = {
 };
 const payload = { template: "classic", resume };
 
-async function post(body, status, type = "application/json", expectedName = resume.header.fullName) {
+async function post(body, status, type = "application/json", expectedName = resume.header.fullName, jobs = []) {
   const response = await fetch(url, {
     method: "POST", body, duplex: "half", redirect: "error", headers: { "Content-Type": type },
   });
@@ -36,7 +36,14 @@ async function post(body, status, type = "application/json", expectedName = resu
     const parsed = await parser.getText();
     assert.ok(parsed.text.includes(expectedName), "Classic changed or clipped the full name");
     assert.match(parsed.text, /Java, SQL/);
-    assert.doesNotMatch(parsed.text, /EXPERIENCE|watermark|upgrade|codeorbit/i);
+    assert.doesNotMatch(parsed.text, /watermark|upgrade|codeorbit/i);
+    if (!jobs.length) assert.doesNotMatch(parsed.text, /EXPERIENCE/i);
+    else assert.match(parsed.text, /EXPERIENCE/);
+    const text = parsed.text.replace(/[|,–]/g, " ").replace(/\s+/g, " ");
+    for (const job of jobs) {
+      const heading = [job.role, job.company, job.location, job.startDate, job.endDate].filter(Boolean).join(" ");
+      assert.ok(text.includes(heading), "Classic must put the employer before its dates");
+    }
     return parsed;
   } finally {
     await parser.destroy();
@@ -153,3 +160,22 @@ for (const fullName of [
   assert.ok(named.text.includes(header.email), "The email must remain selectable below a long name");
 }
 console.log("PASS exact Classic full names");
+
+// D-33-classic-employment: the ATS reader closes each entry at the date range.
+const internship = {
+  role: "Data Intern", company: "Fictional Elm", startDate: "Jan 2024", endDate: "May 2024",
+  bullets: ["Prepared SQL reports."],
+};
+const earlier = {
+  role: "Research Intern", company: "Demo Willow", location: "Demo City",
+  startDate: "May 2023", endDate: "Oct 2023", bullets: ["Built a Java tool."],
+};
+for (const experience of [
+  [internship],
+  [internship, earlier],
+  [{ ...internship, role: "M".repeat(120), company: "W".repeat(120), location: "W".repeat(80) }],
+]) {
+  await post(JSON.stringify({ ...payload, resume: { ...resume, experience } }), 200,
+    "application/json", resume.header.fullName, experience);
+}
+console.log("PASS Classic employment field order");
