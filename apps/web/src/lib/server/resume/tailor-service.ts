@@ -231,7 +231,7 @@ function employmentRows(source: string): string[] {
   // Strip only heading qualifiers. A sentence like "Presented project details"
   // and a wrapped role like "Project Manager" must stay in the employment row.
   const projectPrefix = /^(?:(?:academic|student|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|open source|community|list of|collection of|portfolio of|portfolio) ){1,3}/;
-  const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|reports?|highlights?|overview|summary|description|showcase|profile))?$)/;
+  const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|reports?|highlights?|overviews?|summar(?:y|ies)|descriptions?|contributions?|showcases?|profiles?))?$)/;
   const isProjectHeading = (title: string) => projectHeading.test(title.replace(projectPrefix, ""));
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
   const endsWork = (text: string) => projects.test(text) || other.test(text) ||
@@ -271,11 +271,20 @@ function employmentRows(source: string): string[] {
     // separates topics with or without spaces in extracted PDF text.
     const title = raw.normalize("NFKC").split(/[(&[/]|\s(?:and|[-–—])\s/i, 1)[0] ?? "";
     const topic = employmentText(title).replace(/^\d+ /, "");
-    // For unfamiliar title-cased qualifiers, check the entire remaining
-    // heading. "Campus Project Overview" qualifies, "Project Manager" and
-    // prose like "Shared project highlights" do not.
-    const subject = /^(?:\d+[.)]?\s+)?(?:\p{Lu}[\p{L}-]*\s+){1,3}((?:Projects?|PROJECTS?)\b[^|:]*)/u.exec(title.trim())?.[1];
-    const titledProjects = Boolean(subject && projectHeading.test(employmentText(subject)));
+    // Use the normalized subject even for unfamiliar qualifiers. Case and
+    // bullet punctuation alone cannot distinguish a heading from an action.
+    const heading = employmentText(title.split(/[|:]/, 1)[0] ?? "").replace(/^\d+ /, "");
+    const subject = /^(?:\p{L}+ ){1,3}(projects?\b.*)$/u.exec(heading)?.[1];
+    const action = /^(?:led|built|managed|reviewed|delivered|developed|coordinated|created|shared|presented|supported|maintained|designed|oversaw|ran|owned|contributed to) /;
+    const projectProse = action.test(line) && !/[|:]/.test(raw) &&
+      (subject?.startsWith("projects") || / project (?:details|highlights)$/.test(line)) && !/\b\d{4}\b/.test(line);
+    // Classic marks achievements with a dash. A short action bullet is
+    // neither a section boundary nor evidence for a wrapped job title.
+    if (inWork && projectProse && / projects?$/.test(line) && /^\s*[-–—•*]\s+/u.test(raw)) {
+      rows.push("|");
+      continue;
+    }
+    const titledProjects = Boolean(subject && !projectProse && projectHeading.test(subject));
     // The topic may stop at the dash between dates in a job. Check the
     // full range only when it starts inside the topic, not in an annotation.
     const datedRow = /\b\d{4}\b/.test(topic) &&

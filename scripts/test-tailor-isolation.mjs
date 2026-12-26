@@ -351,6 +351,9 @@ for (const heading of [
   "Open Source Project Experience", "Open Source Project\nExperience",
   "Open Source Project Details", "Open Source Project Report", "Community Project Details",
   "open source project details", "COMMUNITY PROJECT REPORT", "Independent Project Summary",
+  "Campus Project Overview (B.Tech)", "campus project overview & coursework", "Completed Project Details",
+  "Campus project overview", "campus project overview", "Independent project summary", "Project Descriptions",
+  "Open Source Project Contributions", "• Campus project overview", "- Selected projects", "- Campus projects",
   "Campus Project Overview: Library", "Open Source Project Details | Library | Jul 2020 – Dec 2020",
   "List of Projects | Library | Jul 2020 – Dec 2020", "Academic - Projects | Library | Jul 2020 – Dec 2020",
   "Summary of Projects | Library | Jul 2020 – Dec 2020", "Education - Projects | Library | Jul 2020 – Dec 2020",
@@ -411,6 +414,26 @@ test("project mentions in prose must not hide a later real job", async () => {
   const tailor = fixture(false, false, result => result.resume.experience.push(position, job));
   assert.equal((await tailor("mira", mixed)).resume.experience.length, 2);
 });
+
+for (const bullet of ["- Led SQL projects.", "- Managed projects.", "• Built projects", "- Reviewed team projects."]) {
+  test("keep the following internship after " + bullet, async () => {
+    const second = { ...earlier, role: "Research Intern", company: "Demo Willow" };
+    const source = { ...withJob, resumeText: withJob.resumeText + "\n" + bullet +
+      "\nResearch Intern | Demo Willow | Jul 2020 – Dec 2020\n- Built SQL dashboards." };
+    for (const jobs of [[position, second], [second]]) {
+      const tailor = fixture(false, false, result => result.resume.experience.push(...jobs));
+      const fresh = await tailor("mira", source);
+      assert.deepEqual(structuredClone(fresh.resume.experience), jobs);
+      assert.equal(fresh.cached, false);
+      assert.equal(fresh.entitlement.freeRemaining, 0);
+      assert.equal((await tailor("mira", source)).cached, true);
+    }
+    for (const bad of [{ ...second, company: position.company }, { ...second, endDate: position.endDate }]) {
+      const tailor = fixture(false, false, result => result.resume.experience.push(bad));
+      await assert.rejects(tailor("mira", source), { status: 422 });
+    }
+  });
+}
 
 test("keep a dated Projects role even when the employer is also a project keyword", async () => {
   const job = { ...position, role: "Projects Lead", company: "Demo Projects" };
