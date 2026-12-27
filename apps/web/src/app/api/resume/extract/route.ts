@@ -10,6 +10,10 @@ export const dynamic = "force-dynamic";
 const MAX_RESUME_BYTES = 5_000_000;
 const MAX_EXTRACTED_TEXT_CHARS = 40_000;
 
+function cleanText(text: string) {
+  return text.replace(/\u0000/g, "").replace(/\r\n/g, "\n").trim();
+}
+
 export async function POST(req: NextRequest) {
   try {
     await enforceIpBucket(req, "resume-extract", 30, 3600);
@@ -43,6 +47,7 @@ export async function POST(req: NextRequest) {
 
     let rawText = "";
     let pageCount = 1;
+    let pdfContentLength: number | undefined;
 
     if (isPdf) {
       if (Buffer.from(bytes.subarray(0, 5)).toString("ascii") !== "%PDF-") {
@@ -53,7 +58,9 @@ export async function POST(req: NextRequest) {
       }
       const parser = new PDFParse({ data: bytes });
       try {
-        const parsed = await parser.getText();
+        // Keep page breaks for editing, but never count generated separators toward the minimum.
+        const parsed = await parser.getText({ pageJoiner: "" });
+        pdfContentLength = parsed.pages.reduce((sum, page) => sum + cleanText(page.text).length, 0);
         rawText = parsed.text || "";
         pageCount = parsed.total || 1;
       } finally {
@@ -75,14 +82,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const cleaned = rawText.replace(/\u0000/g, "").replace(/\r\n/g, "\n").trim();
-    if (cleaned.length < 80) {
+    const cleaned = cleanText(rawText);
+    const contentLength = pdfContentLength ?? cleaned.length;
+    if (contentLength < 80) {
+      const message = contentLength === 0
+        ? "This file appears scanned or image-only. Upload a text-based PDF/DOCX or paste your resume text directly."
+        : "Please upload or paste at least 80 characters of resume text.";
       return NextResponse.json(
-        {
-          message:
-            "This file appears scanned or image-only. Upload a text-based PDF/DOCX or paste your resume text directly.",
-        },
-        { status: 422 }
+        { message },
+        { status: 422, headers: { "Cache-Control": "private, no-store" } }
       );
     }
 

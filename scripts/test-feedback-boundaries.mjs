@@ -6,7 +6,6 @@ import test from "node:test";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const { PDFDocument } = require("pdf-lib");
-const { PDFParse } = require("pdf-parse");
 const JSZip = createRequire(require.resolve("mammoth"))("jszip");
 const root = new URL("../apps/web/src/", import.meta.url);
 const alias = (name) => new URL(name.replace(/^@\//, "") + ".ts", root).href;
@@ -126,25 +125,60 @@ for (const n of [15000, 15001, 40000, 40001]) test("DOCX extraction length " + n
   }
 });
 
-for (const lines of [200, 550]) test("PDF extraction " + lines + " lines", async () => {
-  const file = await makePdf(Array.from({ length: lines }, (_, i) => i === lines - 1 ? "FINAL-SKILL" : "Fictional Java library text " + "x".repeat(60)));
-  const parser = new PDFParse({ data: new Uint8Array(await file.arrayBuffer()) });
-  const expected = (await parser.getText()).text.replace(/\u0000/g, "").replace(/\r\n/g, "\n").trim();
-  await parser.destroy();
-  assert.ok(expected.length > 15000);
-  assert.equal(expected.length > 40000, lines === 550);
+test("Image-only PDF pages do not supply resume text", async () => {
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < 8; i++) pdf.addPage().drawRectangle({ width: 120, height: 60 });
+  const file = new File([await pdf.save()], "scan.pdf", { type: "application/pdf" });
   const res = await extract(fileRequest(file));
+  assert.equal(res.status, 422);
+  assert.match((await res.json()).message, /scanned|image-only/i);
+});
+
+for (const n of [79, 80]) test("PDF minimum counts only page content at " + n, async () => {
+  for (const pages of [[textAt(n)], ["a".repeat(39), "b".repeat(n - 39)]]) {
+    const pdf = await PDFDocument.create();
+    for (const line of pages) pdf.addPage().drawText(line, { x: 20, y: 750, size: 8 });
+    const file = new File([await pdf.save()], "fictional.pdf", { type: "application/pdf" });
+    const res = await extract(fileRequest(file));
+    const json = await res.json();
+    assert.equal(res.status, n < 80 ? 422 : 200);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    if (n < 80) {
+      assert.match(json.message, /80 characters/);
+      assert.doesNotMatch(json.message, /scanned|image-only/i);
+      assert.equal("text" in json, false);
+    } else {
+      assert.equal(json.text, pages.join("\n\n"));
+      assert.equal(json.pages, pages.length);
+      assert.equal(json.chars, json.text.length);
+    }
+  }
+});
+
+for (const n of [14000, 15001, 40000, 40001]) test("PDF extraction length " + n, async () => {
+  // Keep a literal page label supplied by the learner. Only parser labels should disappear.
+  const lines = ["-- 1 of 1 --"];
+  let remaining = n - lines[0].length;
+  while (remaining > 0) {
+    const separator = lines.length % 48 === 0 ? "\n\n" : "\n";
+    const length = remaining > 100 ? 80 : remaining - separator.length;
+    const line = remaining > 100 ? "Fictional Java library ".padEnd(length, "x") : "FINAL-SKILL".padStart(length, "x");
+    lines.push(line);
+    remaining -= separator.length + line.length;
+  }
+  const expected = lines.map((line, i) => (i > 0 && i % 48 === 0 ? "\n" : "") + line).join("\n");
+  assert.equal(expected.length, n);
+  const res = await extract(fileRequest(await makePdf(lines)));
   const json = await res.json();
   assert.equal(res.headers.get("cache-control"), "private, no-store");
-  if (expected.length > 40000) {
+  if (n > 40000) {
     assert.equal(res.status, 422);
     assert.match(json.message, /40,000/);
+    assert.equal("text" in json, false);
   } else {
     assert.equal(res.status, 200);
-    assert.equal(json.text.length, expected.length);
+    assert.equal(json.chars, n);
     assert.equal(json.text, expected);
-    assert.equal(json.chars, expected.length);
-    assert.ok(json.text.includes("FINAL-SKILL"));
   }
 });
 
