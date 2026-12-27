@@ -132,6 +132,9 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
   const validateFile = (candidate: File | null) => {
     setError("");
     if (!candidate) return;
+    // A file selection can complete after sign-in starts. Wait for the learner
+    // to confirm which draft to assess, even if the replacement is invalid.
+    login.cancelResume();
     if (candidate.size > 5_000_000 || candidate.size < 10) {
       setError("Choose a text-based PDF between 10 bytes and 5 MB.");
       return;

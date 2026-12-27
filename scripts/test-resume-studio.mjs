@@ -97,7 +97,7 @@ const { outputFiles } = await build({
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 try {
   for (const width of [1280, 375]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width === 375 });
     const requests = [];
     page.on("request", request => requests.push(request.url()));
     await page.route("**/*", route => route.fulfill({
@@ -775,6 +775,43 @@ try {
     await feedback.waitFor();
     assert.equal(await page.evaluate(() => window.roastJd), roastAtLimit);
     assert.equal(await page.evaluate(() => window.posts.length), postCount + 2);
+    // A file picker opened before sign-in can complete while the form is inert.
+    // A new selection supersedes the pending request even if that selection fails validation.
+    for (const valid of [true, false]) {
+      await changeUser(null);
+      await click("Clear both drafts");
+      await upload.setInputFiles(file("earlier-login.pdf", "application/pdf"));
+      await click("+ Target a specific JD (1 Free after sign-in)");
+      const target = "SQL ".repeat(9) + "work";
+      await roastJD.fill(target);
+      await page.evaluate(() => { delete window.finishLogin; });
+      await click("Continue with GitHub");
+      await page.waitForFunction(() => typeof window.finishLogin === "function");
+      const previousPosts = await page.evaluate(() => window.posts.length);
+      const selected = valid ? "replacement-login.pdf" : "rejected-login.txt";
+      await upload.setInputFiles(file(selected, valid ? "application/pdf" : "text/plain"));
+      const retained = valid ? selected : "earlier-login.pdf";
+      await page.getByText(retained, { exact: true }).waitFor();
+      const user = "roast-after-replacement-" + valid;
+      if (width === 375) {
+        await changeUser(user);
+        await page.evaluate(() => window.finishLogin());
+      } else {
+        await page.evaluate(() => window.finishLogin());
+        await changeUser(user);
+      }
+      await page.waitForFunction(() => !document.querySelector("section[aria-label='Resume Roaster'] form").inert);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.evaluate(() => window.posts.length), previousPosts,
+        "File selection during sign-in must cancel automatic Quick Roast submission");
+      assert.equal(await roastJD.inputValue(), target);
+      if (!valid) await page.getByRole("alert").filter({ hasText: "Upload a text-based PDF" }).waitFor();
+      await click("Roast my resume");
+      await feedback.waitFor();
+      assert.equal(await page.evaluate(() => window.posts.length), previousPosts + 1);
+      assert.equal(await page.evaluate(() => window.roastFileName), retained);
+      assert.equal(await page.evaluate(() => window.roastJd), target);
+    }
     await page.close();
     console.log("PASS studio draft lifecycle and input limits at", width);
   }
