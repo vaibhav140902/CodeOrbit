@@ -137,7 +137,8 @@ export async function executeRoast(req: NextRequest, uid?: string) {
   await verifyTurnstile(req, String(form.get("token") || ""), uid);
 
   const locale = form.get("locale") === "hinglish" ? "hinglish" : "en";
-  const jdRaw = String(form.get("jd") || "").trim();
+  // Multipart encodes textarea line breaks as CRLF. Count and assess the UI text.
+  const jdRaw = String(form.get("jd") || "").replace(/\r\n?/g, "\n").trim();
   const hasJd = jdRaw.length >= 40;
   if (jdRaw && !hasJd) {
     throw new V2Error("Paste at least 40 characters for a Job Description match, or leave blank.", 400);
@@ -192,13 +193,30 @@ export async function executeRoast(req: NextRequest, uid?: string) {
     p_limit: limit,
   });
 
-  if (job.status === "complete") {
+  // Old JD jobs hashed the full normalized JD but assessed only its first 6,000
+  // characters. The key alone cannot tell whether a completed result was partial.
+  const refresh = hasJd && job.status === "complete" &&
+    (job.result as { jdInputVersion?: number } | null)?.jdInputVersion !== 1;
+  if (job.status === "complete" && !refresh) {
     return {
-      payload: { id: job.id, result: job.result as RoastResult, cached: true },
+      payload: { id: job.id, result: roastSchema.parse(job.result), cached: true },
       cookie: anon?.cookie,
     };
   }
-  if (!job.acquired) {
+  if (refresh) {
+    // Reclaim only this owner's existing, already-counted slot. A concurrent
+    // request must not replace a pending or newly refreshed assessment.
+    const filter = new URLSearchParams({
+      id: "eq." + job.id, owner: "eq." + owner, kind: "eq." + kind, cache_key: "eq." + key,
+      status: "eq.complete", "result->>jdInputVersion": "is.null", select: "id",
+    });
+    const claimed = await store<{ id: string }[]>("v2_jobs?" + filter, {
+      method: "PATCH", body: JSON.stringify({ status: "pending" }),
+    });
+    if (claimed.length !== 1 || claimed[0]?.id !== job.id) {
+      throw new V2Error("Assessment changed. Please retry shortly.", 409);
+    }
+  } else if (!job.acquired) {
     throw new V2Error("This resume is already being assessed. Please retry shortly.", 409);
   }
 
@@ -222,11 +240,11 @@ export async function executeRoast(req: NextRequest, uid?: string) {
     await rpc("v2_finish_job", {
       p_owner: owner,
       p_id: job.id,
-      p_result: result,
+      p_result: hasJd ? { ...result, jdInputVersion: 1 } : result,
       p_success: true,
     });
 
-    if (uid && /^[a-z0-9-]{3,30}$/.test(refHandle)) {
+    if (!refresh && uid && /^[a-z0-9-]{3,30}$/.test(refHandle)) {
       void rpc("v2_claim_referral", { p_callee: uid, p_ref_handle: refHandle }).catch(() => null);
     }
 
@@ -238,8 +256,10 @@ export async function executeRoast(req: NextRequest, uid?: string) {
     await rpc("v2_finish_job", {
       p_owner: owner,
       p_id: job.id,
-      p_result: null,
-      p_success: false,
+      // Restore the original counted slot on refresh failure. Its missing
+      // version forces a retry instead of serving the partial result.
+      p_result: refresh ? job.result : null,
+      p_success: refresh,
     }).catch(() => null);
     throw err;
   }

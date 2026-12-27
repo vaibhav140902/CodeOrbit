@@ -35,21 +35,24 @@ const hooks = registerHooks({
     ` };
     if (url === "mock:store") return { format: "module", shortCircuit: true, source: `
       export class V2Error extends Error {constructor(message,status){super(message);this.status=status;}}
-      export const calls=[];
+      import { createHash } from "node:crypto";
+      export const calls=[], fixture={};
       export const hasSupabaseEnv=()=>true;
-      export const digest=(value)=>"fixture:"+value;
+      export const digest=(value)=>createHash("sha256").update(value).digest("hex");
       export const eq=encodeURIComponent;
       export const listActiveGrants=async()=>[];
-      export const store=async()=>[];
+      export const store=async(...args)=>fixture.store?.(...args) ?? [];
       export const getV2Profile=async()=>({});
       export const hasActivePass=async()=>false;
       export async function rpc(name,args) {
         if(name==="v2_hit_ip_bucket") return true;
+        if(fixture.rpc) return fixture.rpc(name,args);
         calls.push([name,args.p_success]);
         return {id:"fixture-job",status:"pending",acquired:true};
       }
       export async function modelJson(prompt) {
         calls.push(["roast-model",prompt]);
+        if(fixture.outage) throw new V2Error("Test outage",503);
         return {verdict:"Fictional test result",score:50,roleTag:"Demo",weakBullets:[],rewrites:[],fixes:["Add details"]};
       }
     ` };
@@ -57,7 +60,7 @@ const hooks = registerHooks({
   }
 });
 
-const { calls } = await import("mock:store");
+const { calls, fixture, digest } = await import("mock:store");
 const { POST: extract } = await import(alias("@/app/api/resume/extract/route"));
 const { POST: tailor } = await import(alias("@/app/api/resume/tailor/route"));
 const { tailorResumeWithAi } = await import(alias("@/lib/server/resume/tailor-service"));
@@ -194,4 +197,86 @@ for (const [resumeLen, jdLen] of [[14001, 8000], [14000, 8001]]) test("service b
   const { input } = tailorRequest(resumeLen, jdLen);
   await assert.rejects(tailorResumeWithAi("fictional-uid", input), (e) => e.status === 400 && /14,000|8,000/.test(e.message));
   assert.deepEqual(calls, []);
+});
+
+for (const n of [39, 40, 6000, 6001]) test("Roast multipart JD with line break at length " + n, async () => {
+  const file = await makePdf(["Fictional Java library project. ".repeat(4)]);
+  const jd = "SQL\n".padEnd(n - 3, "x") + "END";
+  assert.equal(jd.length, n);
+  for (const newline of ["\n", "\r\n"]) {
+    const form = new FormData();
+    form.set("file", file);
+    form.set("jd", jd.replace("\n", newline));
+    const req = new Request("https://fixture.invalid/", { method: "POST", body: form });
+    calls.length = 0;
+    if (n === 39 || n === 6001) {
+      await assert.rejects(executeRoast(req, "demo"), e => e.status === 400);
+      assert.deepEqual(calls, []);
+    } else {
+      await executeRoast(req, "demo");
+      const prompt = calls.find(([name]) => name === "roast-model")[1];
+      assert.ok(prompt.includes("JD_DATA: " + JSON.stringify(jd) + " RESUME_DATA:"));
+    }
+  }
+});
+
+test("Roast refreshes an unversioned JD once within the same owner's spent allowance", async t => {
+  const cv = "Fictional SQL project. ".repeat(6).trim();
+  const file = await makePdf([cv]);
+  const jd = textAt(6000, "FINALSQL");
+  const legacy = jd.replace(" ", " ".repeat(9));
+  assert.ok(!legacy.slice(0, 6000).includes("FINALSQL"));
+  const key = digest(cv + ":en:" + digest(legacy.replace(/\s+/g, " ")) + ":roast-v2");
+  const old = { verdict: "Partial fixture result", score: 51, roleTag: "Demo",
+    weakBullets: [], rewrites: [], fixes: ["Legacy fix"] };
+  const row = { id: "existing", status: "complete", result: old, acquired: false };
+  let conflict = true;
+  t.after(() => { delete fixture.rpc; delete fixture.store; delete fixture.outage; });
+  fixture.rpc = (name, args) => {
+    assert.equal(args.p_owner, "user:demo");
+    if (name === "v2_reserve_job") {
+      assert.equal(args.p_kind, "roast-jd");
+      assert.equal(args.p_limit, 1);
+      assert.equal(args.p_key, key);
+      return { ...row };
+    }
+    assert.equal(name, "v2_finish_job");
+    assert.equal(args.p_id, row.id);
+    assert.equal(row.status, "pending");
+    assert.equal(args.p_success, true);
+    row.status = "complete";
+    row.result = args.p_result;
+  };
+  fixture.store = (resource, init) => {
+    const url = new URL(resource, "https://fixture.invalid/");
+    assert.equal(url.pathname, "/v2_jobs");
+    assert.equal(init.method, "PATCH");
+    assert.deepEqual(JSON.parse(init.body), { status: "pending" });
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      id: "eq.existing", owner: "eq.user:demo", kind: "eq.roast-jd", cache_key: "eq." + key,
+      status: "eq.complete", "result->>jdInputVersion": "is.null", select: "id",
+    });
+    if (conflict) return [];
+    assert.equal(row.status, "complete");
+    row.status = "pending";
+    return [{ id: row.id }];
+  };
+  const submit = () => executeRoast(fileRequest(file, jd), "demo");
+  calls.length = 0;
+  await assert.rejects(submit(), e => e.status === 409);
+  assert.deepEqual(calls, []);
+  conflict = false;
+  fixture.outage = true;
+  await assert.rejects(submit(), e => e.status === 503);
+  assert.equal(row.status, "complete");
+  assert.deepEqual(row.result, old);
+  fixture.outage = false;
+  calls.length = 0;
+  const { payload } = await submit();
+  assert.equal(payload.cached, false);
+  assert.equal(payload.id, row.id);
+  assert.equal(payload.result.verdict, "Fictional test result");
+  assert.ok(calls[0][1].includes("JD_DATA: " + JSON.stringify(jd) + " RESUME_DATA:"));
+  assert.deepEqual((await submit()).payload, { ...payload, cached: true });
+  assert.equal(calls.length, 1);
 });
