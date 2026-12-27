@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
+const { z } = createRequire(new URL("../apps/web/package.json", import.meta.url))("zod");
 const source = readFileSync(new URL("../apps/web/src/lib/server/resume/tailor-service.ts", import.meta.url), "utf8");
 const input = {
   resumeText: "Mira Demo built a Java and SQL library project with search, borrowing and return features.",
@@ -31,6 +32,7 @@ function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedRe
   const jobs = new Map();
   const shared = new Map();
   let calls = 0;
+  let reservations = 0;
   class V2Error extends Error {
     constructor(message, status) {
       super(message);
@@ -38,7 +40,7 @@ function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedRe
     }
   }
   const context = {
-    V2Error, AbortSignal,
+    V2Error, AbortSignal, z,
     process: { env: { NODE_ENV: persistent ? "production" : "test", GEMINI_API_KEY: "fixture" } },
     digest: value => createHash("sha256").update(value).digest("hex"),
     eq: encodeURIComponent,
@@ -60,6 +62,7 @@ function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedRe
     },
     async rpc(name, args) {
       if (name === "v2_reserve_job") {
+        reservations++;
         const id = JSON.stringify([args.p_owner, args.p_key]);
         if (storedResult) return { id, status: "complete", result: storedResult, acquired: false };
         if (jobs.has(id)) return { id, status: "complete", result: jobs.get(id), acquired: false };
@@ -80,7 +83,8 @@ function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedRe
     },
   };
   const js = stripTypeScriptTypes(source).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
-  return runInNewContext(js + "\ntailorResumeWithAi", context);
+  const tailor = runInNewContext(js + "\ntailorResumeWithAi", context);
+  return Object.assign(tailor, { stats: () => ({ calls, reservations, saved: [...jobs.values()] }) });
 }
 
 for (const persistent of [false, true]) {
@@ -110,6 +114,63 @@ for (const persistent of [false, true]) {
     }
   });
 }
+
+const email = "Mira.Demo+cv@example.invalid";
+const contactInput = {
+  ...input,
+  resumeText: "Mira Demo | " + email + "\n" + input.resumeText,
+  jobDescription: input.jobDescription + " Contact hiring@example.invalid.",
+};
+
+for (const persistent of [false, true]) {
+  const mode = persistent ? "database" : "local";
+
+  test("use the exact draft email on fresh and cached " + mode + " results", async () => {
+    const tailor = fixture(persistent, false, result => { result.resume.header.email = "hiring@example.invalid"; });
+    const fresh = await tailor("mira", contactInput);
+    assert.equal(fresh.cached, false);
+    assert.equal(fresh.resume.header.email, email);
+    if (persistent) assert.equal(tailor.stats().saved[0].resume.header.email, email);
+    const cached = await tailor("mira", contactInput);
+    assert.equal(cached.cached, true);
+    assert.equal(cached.resume.header.email, email);
+    assert.equal(tailor.stats().calls, 1);
+  });
+
+  test("resolve ambiguous or invalid email before reserving a " + mode + " run", async () => {
+    const tailor = fixture(persistent);
+    for (const contact of [email + ";other@example.invalid", "mira @ example.invalid", "mira@incomplete", "x".repeat(110) + "@example.invalid"]) {
+      const draft = { ...input, resumeText: contact + "\n" + input.resumeText };
+      await assert.rejects(tailor("mira", draft), { status: 422, message: /one complete email/i });
+    }
+    assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
+    const corrected = { ...contactInput, resumeText: contactInput.resumeText + "\nEmail: <" + email + ">" };
+    assert.equal((await tailor("mira", corrected)).resume.header.email, email);
+    assert.equal((await tailor("mira", corrected)).cached, true);
+    assert.equal(tailor.stats().calls, 1);
+  });
+}
+
+test("replace stale cached email without mutating the saved job or rerunning the model", async () => {
+  const stale = sampleResult();
+  const tailor = fixture(true, false, undefined, stale);
+  const cached = await tailor("mira", contactInput);
+  assert.equal(cached.cached, true);
+  assert.equal(cached.resume.header.email, email);
+  assert.equal(stale.resume.header.email, "mira@example.invalid");
+  assert.equal(tailor.stats().calls, 0);
+});
+
+test("a social handle and job shorthand do not displace a clear address", async () => {
+  const draft = { ...contactInput, resumeText: contactInput.resumeText + "\nGitHub: @mira-demo\nIntern @ Demo Labs" };
+  const result = await fixture(false)("mira", draft);
+  assert.equal(result.resume.header.email, email);
+});
+
+test("an email-free draft still gets feedback without a fabricated address", async () => {
+  const result = await fixture(false)("mira", input);
+  assert.equal(result.resume.header.email, "Email not provided");
+});
 
 for (const [field, invent] of [
   ["skill", result => result.resume.skills[0].items.push("Redis")],

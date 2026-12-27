@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   V2Error,
   digest,
@@ -367,6 +368,26 @@ function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]
   }
 }
 
+const contactEmail = z.email().max(120);
+
+function sourceEmail(text: string): string {
+  // Use whole tokens so an invalid or overlong address cannot yield a valid suffix.
+  let email: string | undefined;
+  const tokens = text.split(/[\s|,;<>()[\]•·]+/u);
+  for (const [index, token] of tokens.entries()) {
+    // Allow social handles and "Intern @ Company", but flag split addresses.
+    if (!token.includes("@") || /^@[\w-]+$/.test(token)) continue;
+    if (token === "@" && !tokens[index + 1]?.includes(".")) continue;
+    const candidate = token.replace(/^(?:mailto|e-?mail):/i, "").replace(/\.$/, "");
+    if (!contactEmail.safeParse(candidate).success || (email && email !== candidate)) {
+      throw new V2Error("Check your resume text and keep one complete email address before retrying.", 422);
+    }
+    email = candidate;
+  }
+  // ResumeData requires a nonempty header field even for anonymized drafts.
+  return email ?? "Email not provided";
+}
+
 function assertTailorEvidence(input: TailorRequest, data: TailorResponse): void {
   validateZeroHallucination(input.resumeText, data);
   assertEmploymentEvidence(input.resumeText, data.resume.experience);
@@ -508,7 +529,6 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     );
   }
 
-  assertTailorEvidence(input, validated.data);
   return validated.data;
 }
 
@@ -524,6 +544,13 @@ export async function tailorResumeWithAi(
   }
   const normalizedResume = input.resumeText.replace(/\r\n/g, "\n").trim();
   const normalizedJd = input.jobDescription.replace(/\r\n/g, "\n").trim();
+  const email = sourceEmail(normalizedResume);
+  // Recheck prior results too. Never trust a model or saved job for the contact address.
+  const verified = (data: TailorResponse): TailorResponse => {
+    assertTailorEvidence(input, data);
+    const header = { ...data.resume.header, email };
+    return { ...data, resume: { ...data.resume, header } };
+  };
   const cacheKey = digest(
     `ats-tailor-v1:${normalizedResume}\n--jd--\n${normalizedJd}\n--role--\n${input.targetRole}`
   );
@@ -539,8 +566,7 @@ export async function tailorResumeWithAi(
     const runs = devTailorRunsByUser.get(uid) ?? new Map<string, TailorResponse>();
     const cached = runs.get(cacheKey);
     if (cached) {
-      assertTailorEvidence(input, cached);
-      return { ...cached, cached: true, entitlement };
+      return { ...verified(cached), cached: true, entitlement };
     }
 
     if (runs.size >= maxRuns) {
@@ -550,7 +576,7 @@ export async function tailorResumeWithAi(
       );
     }
 
-    const generated = await callGeminiAtsTailor(input);
+    const generated = verified(await callGeminiAtsTailor(input));
     runs.set(cacheKey, generated);
     devTailorRunsByUser.set(uid, runs);
     const updatedStatus = await getAtsEntitlementStatus(uid);
@@ -579,8 +605,7 @@ export async function tailorResumeWithAi(
   if (job.status === "complete") {
     const parsedCached = TailorResponseSchema.safeParse(job.result);
     if (parsedCached.success) {
-      assertTailorEvidence(input, parsedCached.data);
-      return { ...parsedCached.data, cached: true, entitlement };
+      return { ...verified(parsedCached.data), cached: true, entitlement };
     }
   }
 
@@ -590,7 +615,7 @@ export async function tailorResumeWithAi(
 
   try {
     // Only completed jobs for this owner may supply personalized feedback.
-    const generated = await callGeminiAtsTailor(input);
+    const generated = verified(await callGeminiAtsTailor(input));
 
     await rpc("v2_finish_job", {
       p_owner: owner,
