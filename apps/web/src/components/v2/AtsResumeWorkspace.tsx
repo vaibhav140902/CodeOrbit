@@ -79,6 +79,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   const [extracting, setExtracting] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
   const [exportingKind, setExportingKind] = useState<"pdf" | "docx" | null>(null);
+  const pendingExtraction = useRef<AbortController | null>(null);
   const pendingExport = useRef<AbortController | null>(null);
   const draftRevision = useRef(0);
   const entitlementRevision = useRef(0);
@@ -89,6 +90,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
     entitlementRevision.current++;
     pendingExport.current?.abort();
   }, [user?.uid]);
+  useLayoutEffect(() => () => pendingExtraction.current?.abort(), []);
   const [copiedLatex, setCopiedLatex] = useState<boolean>(false);
 
   const [upgradeOpen, setUpgradeOpen] = useState<boolean>(false);
@@ -136,8 +138,18 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
     setCopiedLatex(false);
   }
 
+  function cancelExtraction() {
+    pendingExtraction.current?.abort();
+    pendingExtraction.current = null;
+    setExtracting(false);
+  }
+
   const handleResumeFile = async (candidate: File | null) => {
     if (!candidate) return;
+    // A replacement requires a new submission, even if text extraction fails.
+    login.cancelResume();
+    setSignInPrompt(null);
+    cancelExtraction();
     setErrorMessage("");
     setStatusMessage("");
 
@@ -152,6 +164,8 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       return;
     }
 
+    const controller = new AbortController();
+    pendingExtraction.current = controller;
     setExtracting(true);
     try {
       const form = new FormData();
@@ -159,6 +173,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       const res = await fetch("/api/resume/extract", {
         method: "POST",
         body: form,
+        signal: controller.signal,
       });
       const payload = (await res.json().catch(() => ({}))) as {
         message?: string;
@@ -167,6 +182,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
         words?: number;
         chars?: number;
       };
+      if (controller.signal.aborted) return;
       if (!res.ok || !payload.text) {
         throw new Error(payload.message || "Could not extract text from resume file.");
       }
@@ -180,11 +196,15 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
       });
       setStatusMessage(`Loaded ${payload.fileName || candidate.name}. Ready to tailor.`);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setErrorMessage(
         err instanceof Error ? err.message : "Could not read this resume file cleanly."
       );
     } finally {
-      setExtracting(false);
+      if (pendingExtraction.current === controller) {
+        pendingExtraction.current = null;
+        setExtracting(false);
+      }
     }
   };
 
@@ -199,7 +219,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (login.intent.current || generating || extracting) return;
+    if (login.intent.current || generating || pendingExtraction.current) return;
     setErrorMessage("");
     setStatusMessage("");
     setSignInPrompt(null);
@@ -518,7 +538,10 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
                   type="file"
                   accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   className="sr-only"
-                  onChange={(e) => void handleResumeFile(e.target.files?.[0] ?? null)}
+                  onChange={(e) => {
+                    void handleResumeFile(e.target.files?.[0] ?? null);
+                    e.target.value = "";
+                  }}
                 />
                 {extracting ? (
                   <p className="text-xs font-medium text-[#144A38]">
@@ -552,6 +575,11 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
                   value={resumeText}
                   onChange={(e) => {
                     invalidateFeedback();
+                    cancelExtraction();
+                    setFileName("");
+                    setExtractMeta(null);
+                    setErrorMessage("");
+                    setStatusMessage("");
                     setResumeText(e.target.value);
                   }}
                   placeholder="Paste plain resume text (education, projects, experience, skills)..."

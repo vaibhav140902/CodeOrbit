@@ -41,6 +41,11 @@ export function useFeedbackLogin(setError: (message: string) => void) {
       : signInWithEmail(email, password);
   }
 
+  function cancelResume() {
+    intent.current = false;
+    setEmailOpen(false);
+  }
+
   async function begin(signIn: () => Promise<unknown>) {
     if (lock.current) {
       setError("Finish the current sign-in before starting another.");
@@ -55,21 +60,22 @@ export function useFeedbackLogin(setError: (message: string) => void) {
       setEmailOpen(false);
       setPhase("ready");
     } catch {
+      if (intent.current) setError("Sign-in did not finish. Your draft is still here. Try again.");
       intent.current = false;
       lock.current = false;
       setPhase("idle");
-      setError("Sign-in did not finish. Your draft is still here. Try again.");
     }
   }
 
   // Auth notification and sign-in completion may arrive in either order.
   // Consume the intent before dispatch so a rerender cannot repeat the request.
   useEffect(() => {
-    if (!user || phase !== "ready" || !intent.current) return;
+    if (phase !== "ready" || (intent.current && !user)) return;
+    const shouldResume = intent.current;
     intent.current = false;
     lock.current = false;
     setPhase("idle");
-    form.current?.requestSubmit();
+    if (shouldResume) form.current?.requestSubmit();
   }, [user, phase, lock]);
 
   const controls = (
@@ -103,5 +109,5 @@ export function useFeedbackLogin(setError: (message: string) => void) {
     </div>
   );
 
-  return { form, pending, controls, intent };
+  return { form, pending, controls, intent, cancelResume };
 }

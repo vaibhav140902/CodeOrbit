@@ -430,6 +430,140 @@ try {
     await draft.waitFor();
     await checkDraft("Fictional replacement CV");
 
+    // Stale extraction must not replace a newer upload, edit, or cleared draft.
+    await page.evaluate(() => {
+      window.reads = [];
+      window.fetch = (url, opts) => url === "/api/resume/extract"
+        ? new Promise(resolve => {
+          window.reads.push({
+            signal: opts.signal,
+            complete: (text, status) => resolve(Response.json(status === 200 ? {text} : {message: text}, {status})),
+          });
+        })
+        : window.testFetch(url, opts);
+    });
+    const startRead = async (name, count) => {
+      await atsFile.setInputFiles(file(name, "application/pdf"));
+      await page.waitForFunction(n => window.reads.length === n, count);
+    };
+    const finishRead = (index, value, status = 200) => page.evaluate(async ([i, text, code]) => {
+      // Test the post-fetch guard as well as the abort signal. A finished
+      // response can still be awaiting body decoding when a draft changes.
+      window.reads[i].complete(text, code);
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    }, [index, value, status]);
+    await startRead("old.pdf", 1);
+    await startRead("new.pdf", 2);
+    await finishRead(1, "Fictional newer upload");
+    await finishRead(0, "Fictional earlier upload");
+    await checkDraft("Fictional newer upload");
+    assert.equal(await page.evaluate(() => window.reads[0].signal?.aborted), true);
+
+    await startRead("new.pdf", 3);
+    await resume.fill("Fictional manual edit");
+    await finishRead(2, "Fictional late result");
+    await checkDraft("Fictional manual edit");
+
+    await startRead("error.pdf", 4);
+    await resume.fill("Fictional edit before failure");
+    await finishRead(3, "Fictional obsolete parse error", 422);
+    assert.equal(await page.getByText("Fictional obsolete parse error").count(), 0);
+    await checkDraft("Fictional edit before failure");
+    await page.getByRole("button", { name: "Generate ATS Resume", exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Generate ATS Resume", exact: true }).isEnabled(), true);
+
+    await startRead("clear.pdf", 5);
+    await click("Clear both drafts");
+    await finishRead(4, "Fictional cleared upload");
+    assert.equal(await page.evaluate(() => window.reads[4].signal?.aborted), true);
+    assert.equal(await page.getByText("Fictional cleared upload").count(), 0);
+    await click("Paste / edit text");
+    await jd.fill("j".repeat(40));
+    await page.evaluate(() => { window.fetch = window.testFetch; });
+
+
+    // A failed replacement cannot spend a free run on the earlier résumé.
+    for (const cancelFirst of [false, true]) {
+      await click("Clear both drafts");
+      await changeUser(null);
+      const fixture = "Earlier Demo built a fictional SQL dashboard and documented the results for a campus project.";
+      const corrected = "Corrected Demo built a fictional Java timetable and used SQL queries to check for conflicts.";
+      const previousPosts = await page.evaluate(() => window.posts.length);
+      await page.evaluate(() => {
+        delete window.finishLogin;
+        delete window.finishExtraction;
+        window.acceptRetry = true;
+        window.fetch = (url, opts) => {
+          if (url !== "/api/resume/extract") return window.testFetch(url, opts);
+          return opts.body.get("file").name === "failed.pdf"
+            ? new Promise(resolve => { window.finishExtraction = () => resolve(Response.json({message:"No text layer"},{status:422})); })
+            : Response.json({text:"Corrected Demo built a fictional Java timetable and used SQL queries to check for conflicts."});
+        };
+      });
+      await click("Paste / edit text");
+      await resume.fill(fixture);
+      await jd.fill("s".repeat(40));
+      await click("Generate ATS Resume");
+      if (cancelFirst) {
+        await click("Continue with Google");
+        await page.getByText(/Sign-in did not finish/).waitFor();
+      }
+      await atsFile.setInputFiles(file("failed.pdf", "application/pdf"));
+      await page.waitForFunction(() => !!window.finishExtraction);
+      const signIn = page.getByRole("button", {name:"Continue with GitHub",exact:true});
+      const loginWasOffered = await signIn.isVisible();
+      if (loginWasOffered) {
+        await signIn.click();
+        await page.waitForFunction(() => !!window.finishLogin);
+      }
+      await page.evaluate(() => window.finishExtraction());
+      await page.getByText("No text layer").waitFor();
+      await page.evaluate(() => window.finishLogin?.());
+      await changeUser("replacement-" + cancelFirst);
+      await page.waitForFunction(() => document.querySelector("main form").inert === false);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.evaluate(() => window.posts.length), previousPosts,
+        "Failed replacement must never generate feedback for the earlier draft");
+      assert.equal(loginWasOffered, false, "Replacement invalidates the old sign-in prompt");
+      assert.equal(await resume.inputValue(), fixture, "Retain earlier draft for recovery");
+      assert.equal(await page.getByText("No text layer").isVisible(), true);
+
+      await atsFile.setInputFiles(file("corrected.pdf", "application/pdf"));
+      await page.getByText(/Loaded corrected\.pdf/).waitFor();
+      await checkDraft(corrected);
+      await click("Generate ATS Resume");
+      await page.getByText("Fictional retry result").waitFor();
+      assert.equal(await page.evaluate(() => window.posts.length), previousPosts + 1);
+      assert.equal(await page.evaluate(() => window.submitted.resumeText), corrected);
+    }
+
+    // If the file event was already queued when the sign-in dialog opened,
+    // finishing authentication still must not submit a superseded draft.
+    await changeUser(null);
+    await click("Clear both drafts");
+    await click("Paste / edit text");
+    await resume.fill("Earlier Demo built a fictional SQL dashboard and documented the results for a campus project.");
+    await jd.fill("s".repeat(40));
+    await click("Generate ATS Resume");
+    await click("Continue with GitHub");
+    await page.waitForFunction(() => !!window.finishLogin);
+    const beforeReplacement = await page.evaluate(() => window.posts.length);
+    await atsFile.setInputFiles(file("corrected.pdf", "application/pdf"));
+    await page.getByText(/Loaded corrected\.pdf/).waitFor();
+    await page.evaluate(() => window.finishLogin());
+    await changeUser("replacement-during-login");
+    await page.waitForFunction(() => document.querySelector("main form").inert === false);
+    assert.equal(await page.evaluate(() => window.posts.length), beforeReplacement);
+    await click("Generate ATS Resume");
+    await page.getByText("Fictional retry result").waitFor();
+    assert.equal(await page.evaluate(() => window.submitted.resumeText),
+      "Corrected Demo built a fictional Java timetable and used SQL queries to check for conflicts.");
+
+    await click("Clear both drafts");
+    await click("Paste / edit text");
+    await jd.fill("j".repeat(40));
+    await page.evaluate(() => { window.fetch = window.testFetch; });
+
     // An earlier response arriving after an edit must not restore its score.
     await resume.fill(fictional + " Updated");
     await page.evaluate(() => {
