@@ -14,6 +14,10 @@ import {
 import { v2Request } from "@/lib/v2/client";
 import { ResumePreviewSheet } from "./ResumePreviewSheet";
 
+// Keep aligned with TailorRequestSchema in the feedback API.
+const MAX_TAILOR_RESUME_CHARS = 14_000;
+const MAX_TAILOR_JD_CHARS = 8_000;
+
 interface EntitlementState {
   signedIn: boolean;
   entitled: boolean;
@@ -129,6 +133,14 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   }, [refreshEntitlement]);
 
   const activeResume = tailorResult?.resume;
+  const resumeLength = resumeText.trim().length;
+  const jdLength = jobDescription.trim().length;
+  const lengthError = resumeLength > MAX_TAILOR_RESUME_CHARS
+    ? "Shorten your résumé to 14,000 characters or fewer before tailoring."
+    : jdLength > MAX_TAILOR_JD_CHARS
+      ? "Shorten the job description to 8,000 characters or fewer before tailoring."
+      : "";
+  const visibleError = errorMessage || lengthError;
 
   function invalidateFeedback() {
     draftRevision.current++;
@@ -187,14 +199,19 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
         throw new Error(payload.message || "Could not extract text from resume file.");
       }
 
+      if (typeof payload.chars === "number" && payload.chars !== payload.text.length) {
+        throw new Error("Could not load the complete résumé. Try a shorter file or paste the text directly.");
+      }
+
       invalidateFeedback();
       setFileName(payload.fileName || candidate.name);
       setResumeText(payload.text);
+      if (payload.text.trim().length > MAX_TAILOR_RESUME_CHARS) setShowRawText(true);
       setExtractMeta({
         words: payload.words ?? payload.text.split(/\s+/).filter(Boolean).length,
-        chars: payload.chars ?? payload.text.length,
+        chars: payload.text.length,
       });
-      setStatusMessage(`Loaded ${payload.fileName || candidate.name}. Ready to tailor.`);
+      setStatusMessage(`Loaded ${payload.fileName || candidate.name}.`);
     } catch (err) {
       if (controller.signal.aborted) return;
       setErrorMessage(
@@ -224,11 +241,12 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
     setStatusMessage("");
     setSignInPrompt(null);
 
-    if (resumeText.trim().length < 80) {
+    if (lengthError) return;
+    if (resumeLength < 80) {
       setErrorMessage("Upload a text-based PDF/DOCX or paste at least 80 characters of your resume.");
       return;
     }
-    if (jobDescription.trim().length < 40) {
+    if (jdLength < 40) {
       setErrorMessage("Paste a target job description (at least 40 characters).");
       return;
     }
@@ -554,9 +572,9 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
                       Loaded · {extractMeta.words} words · {extractMeta.chars} chars (click to replace)
                     </p>
                   </div>
-                ) : resumeText.trim().length >= 80 ? (
+                ) : resumeLength >= 80 ? (
                   <p className="font-mono text-xs text-[#0F766E] tabular-nums">
-                    Raw resume text ready · {resumeText.trim().length} chars (or drop .pdf / .docx)
+                    Pasted résumé · {resumeLength} chars (or drop .pdf / .docx)
                   </p>
                 ) : (
                   <div className="space-y-1">
@@ -625,13 +643,14 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
                 htmlFor="ats-jd-input"
                 className="block font-mono text-[11px] uppercase tracking-[0.08em] text-[#5C5A55] mb-2"
               >
-                3. Target Job Description
+                3. Target Job Description (40–8,000 chars)
               </label>
               <textarea
                 id="ats-jd-input"
                 value={jobDescription}
                 onChange={(e) => {
                   invalidateFeedback();
+                  setErrorMessage("");
                   setJobDescription(e.target.value);
                 }}
                 placeholder="Paste the exact job description here (tech stack, responsibilities, qualifications)..."
@@ -657,16 +676,16 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
               </p>
             )}
 
-            {errorMessage && (
+            {visibleError && (
               <p
                 role="alert"
                 className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#B91C1C]"
               >
-                {errorMessage}
+                {visibleError}
               </p>
             )}
           </form>
-          {active && signInPrompt && (signInPrompt === "expired" || !user || login.pending) && login.controls}
+          {active && signInPrompt && (login.pending || (!lengthError && (signInPrompt === "expired" || !user))) && login.controls}
 
           {/* Compact Score Delta & Keyword Audit */}
           <div className="bg-white border border-[#E6E3DC] rounded-2xl p-5 sm:p-6 space-y-4">

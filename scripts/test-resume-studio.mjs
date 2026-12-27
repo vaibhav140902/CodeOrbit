@@ -703,8 +703,80 @@ try {
       }
     }
 
+    // Oversize feedback inputs stay editable and must never trigger sign-in or an assessment.
+    await changeUser(null);
+    await tab(/ATS CV/);
+    await click("Clear both drafts");
+    await click("Paste / edit text");
+    const finalCv = fictional.padEnd(13_989, "x") + " FINALSKILL";
+    const finalJd = "Seeking Java and SQL skills.".padEnd(7_992, "x") + " FINALJD";
+    assert.equal(finalCv.length, 14_000);
+    assert.equal(finalJd.length, 8_000);
+    const postCount = await page.evaluate(() => window.posts.length);
+    for (const field of ["resume", "jd"]) {
+      const cv = field === "resume" ? finalCv + "x" : finalCv;
+      const job = field === "jd" ? finalJd + "x" : finalJd;
+      await resume.fill(cv);
+      await jd.fill(job);
+      await click("Generate ATS Resume");
+      await page.getByRole("alert").filter({ hasText: field === "resume" ? "14,000" : "8,000" }).waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByRole("button", { name: "Continue with GitHub" }).count(), 0);
+      assert.equal(await page.evaluate(() => window.posts.length), postCount);
+      assert.equal(await resume.inputValue(), cv);
+      assert.equal(await jd.inputValue(), job);
+    }
+
+    // Do not replace the draft with a partial response from an older extraction handler.
+    await page.evaluate(text => {
+      window.fetch = async (url, opts) => {
+        if (url !== "/api/resume/extract") return window.testFetch(url, opts);
+        const name = opts.body.get("file").name;
+        const isPartial = name === "partial.pdf";
+        return Response.json({ text, fileName: name, chars: text.length + Number(isPartial) });
+      };
+    }, finalCv + "x");
+    await atsFile.setInputFiles(file("partial.pdf", "application/pdf"));
+    await page.getByRole("alert").filter({ hasText: "complete résumé" }).waitFor({ timeout: 3_000 });
+    assert.equal(await resume.inputValue(), finalCv);
+    await atsFile.setInputFiles(file("full.pdf", "application/pdf"));
+    await page.getByText(/Loaded full\.pdf/).waitFor();
+    assert.equal(await page.getByText(/Ready to tailor/i).count(), 0);
+    assert.equal(await resume.inputValue(), finalCv + "x");
+    assert.equal(await jd.inputValue(), finalJd + "x");
+
+    await resume.fill(finalCv);
+    await jd.fill(finalJd);
+    await click("Generate ATS Resume");
+    await click("Continue with GitHub");
+    await page.waitForFunction(() => !!window.finishLogin);
+    await page.evaluate(() => window.finishLogin());
+    await changeUser("length-check");
+    await page.waitForFunction(count => window.posts.length === count + 1, postCount);
+    assert.equal(await page.evaluate(() => window.submitted.resumeText), finalCv);
+    assert.equal(await page.evaluate(() => window.submitted.jobDescription), finalJd);
+
+    await changeUser(null);
+    await tab(/Quick PDF/);
+    await upload.setInputFiles(file("limits.pdf", "application/pdf"));
+    await click("+ Target a specific JD (1 Free after sign-in)");
+    const roastAtLimit = finalJd.slice(0, 5_992) + " FINALJD";
+    await roastJD.fill(roastAtLimit + "x");
+    const roastAlert = page.getByRole("alert").filter({ hasText: "6,000" });
+    await roastAlert.waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByRole("button", { name: "Continue with GitHub" }).count(), 0);
+    assert.equal(await page.evaluate(() => window.posts.length), postCount + 1);
+    await changeUser("roast-length-check");
+    await click("Roast my resume");
+    assert.equal(await page.evaluate(() => window.posts.length), postCount + 1);
+    assert.equal(await roastJD.inputValue(), roastAtLimit + "x");
+    await page.getByText("limits.pdf", { exact: true }).waitFor();
+    await roastJD.fill(roastAtLimit);
+    await click("Roast my resume");
+    await feedback.waitFor();
+    assert.equal(await page.evaluate(() => window.roastJd), roastAtLimit);
+    assert.equal(await page.evaluate(() => window.posts.length), postCount + 2);
     await page.close();
-    console.log("PASS studio draft lifecycle at", width);
+    console.log("PASS studio draft lifecycle and input limits at", width);
   }
 } finally {
   await browser.close();

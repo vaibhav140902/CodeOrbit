@@ -7,6 +7,9 @@ import { captureReferralFromWindow, v2Request } from "@/lib/v2/client";
 import { usePlatformAuth } from "@/lib/auth-context";
 import type { RoastResult } from "@/lib/v2/schemas";
 
+// Keep aligned with the Quick PDF Roast API.
+const MAX_ROAST_JD_CHARS = 6_000;
+
 declare global {
   interface Window {
     turnstile?: {
@@ -115,6 +118,10 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
   }, [user?.uid]);
 
   const effectiveJd = showJd ? jd.trim() : "";
+  const lengthError = effectiveJd.length > MAX_ROAST_JD_CHARS
+    ? "Shorten the job description to 6,000 characters or fewer before requesting feedback."
+    : "";
+  const visibleError = error || lengthError;
 
   function invalidateRoast() {
     inputRevision.current++;
@@ -141,6 +148,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
     e.preventDefault();
     if (login.intent.current || stage) return;
     setError("");
+    if (lengthError) return;
     if (!file) {
       setError("Select or drop your PDF resume first.");
       return;
@@ -318,7 +326,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
       {showJd && (
         <div className="mt-3">
           <label className="v2-label" htmlFor="roast-jd-input">
-            Paste target Job Description (40–8,000 chars)
+            Paste target Job Description (40–6,000 chars)
           </label>
           <textarea
             id="roast-jd-input"
@@ -342,7 +350,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
         </div>
       )}
 
-      {error && <div className="v2-status v2-error" role="alert">{error}</div>}
+      {visibleError && <div className="v2-status v2-error" role="alert">{visibleError}</div>}
       {stage && <div className="v2-status" aria-live="polite">{stage}</div>}
 
       <div className="mt-5 space-y-3">
@@ -359,7 +367,7 @@ export function RoastUpload({ heroMode = false, active = true }: { heroMode?: bo
         </div>
       )}
     </form>
-    {active && (!user || login.pending) && login.controls}
+    {active && (login.pending || (!user && !lengthError)) && login.controls}
     </div>
   );
 
