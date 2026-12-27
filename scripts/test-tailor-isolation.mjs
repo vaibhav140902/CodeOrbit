@@ -217,6 +217,77 @@ for (const persistent of [false, true]) {
   });
 }
 
+const profile = "https://portfolio.example.invalid/@Mira";
+const prefix = "https://portfolio.example.invalid/university/computer-science/undergraduate/final-year-projects/";
+const portfolioDraft = header => ({
+  ...input,
+  resumeText: ["Mira Demo", email, header, "Projects", input.resumeText].join("\n"),
+  jobDescription: input.jobDescription + " Visit https://portfolio.example.invalid/@other",
+});
+
+for (const [name, sourceLink, returned] of [
+  ["substituted", profile, "https://portfolio.example.invalid/@other"],
+  ["truncated", prefix + "\n2026/@mira/sql-bus-routes", prefix],
+]) {
+  const draft = portfolioDraft(sourceLink);
+  const expected = sourceLink.replace("\n", "");
+  for (const persistent of [false, true]) {
+    test("restore a " + name + " portfolio on fresh and repeat " + (persistent ? "database" : "local") + " results", async () => {
+      const tailor = fixture(persistent, false, result => { result.resume.header.portfolio = returned; });
+      for (const cached of [false, true]) {
+        const result = await tailor("mira", draft);
+        assert.equal(result.cached, cached);
+        assert.equal(result.resume.header.portfolio, expected);
+      }
+      if (persistent) assert.equal(tailor.stats().saved[0].resume.header.portfolio, expected);
+      assert.equal(tailor.stats().calls, 1);
+    });
+  }
+  test("correct a " + name + " portfolio in a prior job without mutating it", async () => {
+    const stale = sampleResult();
+    stale.resume.header.portfolio = returned;
+    const tailor = fixture(true, false, undefined, stale);
+    const result = await tailor("mira", draft);
+    assert.equal(result.cached, true);
+    assert.equal(result.resume.header.portfolio, expected);
+    assert.equal(stale.resume.header.portfolio, returned);
+    assert.equal(tailor.stats().calls, 0);
+  });
+}
+
+test("reject conflicting portfolios before reservation and allow a labelled correction", async () => {
+  const tailor = fixture(true);
+  const other = "https://another.example.invalid/work";
+  await assert.rejects(tailor("mira", portfolioDraft(profile + "\n" + other)), { status: 422 });
+  assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
+  const corrected = portfolioDraft("https://github.com/mira\nPortfolio: " + profile + "?view=SQL#demo");
+  assert.equal((await tailor("mira", corrected)).resume.header.portfolio, profile + "?view=SQL#demo");
+});
+
+test("clarify uncertain wraps and invalid portfolios before reading a completed job", async () => {
+  const tailor = fixture(true, false, undefined, sampleResult());
+  for (const header of [prefix + "\nwork", profile.padEnd(201, "x"), "Portfolio: https://demo:demo@example.invalid"]) {
+    await assert.rejects(tailor("mira", portfolioDraft(header)), { status: 422 });
+  }
+  assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
+});
+
+test("keep a complete 96-character portfolio before a heading and a wrapped 200-character link", async () => {
+  const full = prefix + "demo/".padEnd(96, "x") + "/profile";
+  for (const url of [prefix, full]) {
+    const draft = portfolioDraft(url.match(/.{1,96}/gu).join("\n"));
+    assert.equal((await fixture(false)("mira", draft)).resume.header.portfolio, url);
+  }
+});
+
+test("omit model-only portfolio links, including links copied from a project or JD", async () => {
+  for (const url of [profile, "https://portfolio.example.invalid/@other"]) {
+    const tailor = fixture(false, false, result => { result.resume.header.portfolio = url; });
+    const draft = portfolioDraft("Skills: Java\nProjects\n" + profile);
+    assert.equal((await tailor("mira", draft)).resume.header.portfolio, undefined);
+  }
+});
+
 test("replace stale cached email without mutating the saved job or rerunning the model", async () => {
   const stale = sampleResult();
   const tailor = fixture(true, false, undefined, stale);

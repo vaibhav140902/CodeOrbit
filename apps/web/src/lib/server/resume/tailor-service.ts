@@ -423,6 +423,43 @@ function sourceEmail(text: string): string {
   return email ?? "Email not provided";
 }
 
+// Read only the opening contact block. A project URL or a JD link is not
+// evidence for the applicant's portfolio.
+function sourcePortfolio(text: string): string | undefined {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const section = /^(?:(?:academic|selected|personal|work|professional|technical)\s+)?(?:projects?|education|skills|experience|summary|objective|references?|internships?|certifications?|achievements?)(?:$|\s*:|\s+\|)/i;
+  const label = /^portfolio(?: url)?\s*:\s*/i;
+  const clarify = () => new V2Error("Put one complete HTTP or HTTPS portfolio URL on a single contact line.", 422);
+  let portfolio: string | undefined;
+  for (let i = 0; i < Math.min(8, lines.length); i++) {
+    if (section.test(lines[i])) break;
+    const fields = lines[i].split(/[|•·]/).map(field => field.trim());
+    for (const field of fields) {
+      if (!label.test(field) && !/^https?:\/\//i.test(field)) continue;
+      let link = field.replace(label, "");
+      if (!label.test(field) && /^https?:\/\/(?:www\.)?(?:github\.com|linkedin\.com)(?:[/?#]|$)/i.test(link)) continue;
+
+      // Classic prints each link on its own line in chunks of 96 code points.
+      // Join only path-like continuations, never another address or URL.
+      if (fields.length === 1) {
+        while ([...lines[i]].length === 96) {
+          const next = lines[i + 1];
+          if (!next || section.test(next) || /[\s:]/.test(next) || contactEmail.safeParse(next).success) break;
+          if (!/[/?#]/.test(next) || /[|•·]/.test(next)) throw clarify();
+          link += next;
+          i++;
+        }
+      }
+      if (link.length > 200 || /[\s\\]/.test(link) || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(link)
+          || !contactLink.safeParse(link).success || (portfolio && portfolio !== link)) {
+        throw clarify();
+      }
+      portfolio = link;
+    }
+  }
+  return portfolio;
+}
+
 function assertTailorEvidence(input: TailorRequest, data: TailorResponse): void {
   validateZeroHallucination(input.resumeText, data);
   assertEmploymentEvidence(input.resumeText, data.resume.experience);
@@ -580,10 +617,11 @@ export async function tailorResumeWithAi(
   const normalizedResume = input.resumeText.replace(/\r\n/g, "\n").trim();
   const normalizedJd = input.jobDescription.replace(/\r\n/g, "\n").trim();
   const email = sourceEmail(normalizedResume);
-  // Recheck prior results too. Never trust a model or saved job for the contact address.
+  const portfolio = sourcePortfolio(normalizedResume);
+  // Recheck prior results too. Never trust a model or saved job for these fields.
   const verified = (data: TailorResponse): TailorResponse => {
     assertTailorEvidence(input, data);
-    const header = { ...data.resume.header, email };
+    const header = { ...data.resume.header, email, portfolio };
     return { ...data, resume: { ...data.resume, header } };
   };
   const cacheKey = digest(
