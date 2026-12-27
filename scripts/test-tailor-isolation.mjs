@@ -272,10 +272,59 @@ test("clarify uncertain wraps and invalid portfolios before reading a completed 
   assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
 });
 
-test("keep a complete 96-character portfolio before a heading and a wrapped 200-character link", async () => {
+for (const suffix of ["projects", "skills", "Projects"]) {
+  test("clarify a 96-character link followed by " + suffix + " before using a run or cached job", async () => {
+    const draft = portfolioDraft(prefix + "\n" + suffix);
+    const saved = sampleResult();
+    saved.resume.header.portfolio = prefix + suffix;
+    for (const tailor of [fixture(false), fixture(true), fixture(true, false, undefined, saved)]) {
+      await assert.rejects(tailor("mira", draft), { status: 422, message: /portfolio/i });
+      assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
+      const corrected = portfolioDraft(prefix + suffix);
+      assert.equal((await tailor("mira", corrected)).resume.header.portfolio, prefix + suffix);
+      assert.equal((await tailor("mira", corrected)).cached, true);
+    }
+  });
+}
+
+test("confirm an exact 96-character URL before a genuine Projects heading using a label", async () => {
+  const tailor = fixture(true);
+  await assert.rejects(tailor("mira", portfolioDraft(prefix)), { status: 422, message: /Portfolio:/i });
+  assert.equal(tailor.stats().reservations, 0);
+  const confirmed = await tailor("mira", portfolioDraft("Portfolio: " + prefix));
+  assert.equal(confirmed.resume.header.portfolio, prefix);
+});
+
+test("a Project Manager title allows an applicant portfolio", async () => {
+  const resumeText = ["Mira Demo", "Project Manager", "Email: " + email, profile, "Projects", input.resumeText].join("\n");
+  assert.equal((await fixture(false)("mira", { ...input, resumeText })).resume.header.portfolio, profile);
+});
+
+for (const heading of [
+  "Final Year Projects", "Student Project Details", "Capstone Projects (2)",
+  "Mini Projects", "Software Engineering Projects", "Major Project Details: Campus Map",
+]) {
+  test("keep a team URL under " + heading + " out of the contact header", async () => {
+    const team = "https://campus.example.invalid/team-map";
+    const draft = portfolioDraft([heading, "Campus Transit Map", team].join("\n"));
+    const saved = sampleResult();
+    saved.resume.header.portfolio = team;
+    for (const tailor of [fixture(false), fixture(true), fixture(true, false, undefined, saved)]) {
+      assert.equal((await tailor("mira", draft)).resume.header.portfolio, undefined);
+      const repeat = await tailor("mira", draft);
+      assert.equal(repeat.cached, true);
+      assert.equal(repeat.resume.header.portfolio, undefined);
+    }
+    assert.equal(saved.resume.header.portfolio, team);
+    const both = portfolioDraft([profile, heading, "Campus Transit Map", team].join("\n"));
+    assert.equal((await fixture(false)("mira", both)).resume.header.portfolio, profile);
+  });
+}
+
+test("keep a complete 96-character portfolio before a multiword heading and a wrapped 200-character link", async () => {
   const full = prefix + "demo/".padEnd(96, "x") + "/profile";
   for (const url of [prefix, full]) {
-    const draft = portfolioDraft(url.match(/.{1,96}/gu).join("\n"));
+    const draft = portfolioDraft(url.match(/.{1,96}/gu).join("\n") + "\nAcademic Projects");
     assert.equal((await fixture(false)("mira", draft)).resume.header.portfolio, url);
   }
 });

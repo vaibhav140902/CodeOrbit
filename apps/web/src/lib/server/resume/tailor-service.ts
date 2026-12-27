@@ -226,16 +226,17 @@ function employmentText(text: string): string {
   );
 }
 
+const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/u;
+// Strip only heading qualifiers. A sentence like "Presented project details"
+// and a wrapped role like "Project Manager" must stay in the employment row.
+const projectPrefix = /^(?:(?:academic|student|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|open source|community|list of|collection of|portfolio of|portfolio) ){1,3}/;
+const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|reports?|highlights?|overviews?|summar(?:y|ies)|descriptions?|contributions?|showcases?|profiles?))?$)/;
+const isProjectHeading = (title: string) => projectHeading.test(title.replace(projectPrefix, ""));
+
 // A project can have the same role, title and dates as a job. Only consider
 // rows inside explicit employment sections, including on completed-job reads.
 function employmentRows(source: string): string[] {
   const work = /^(?:(?:relevant |previous )?(?:work |professional |industry |internship |employment )?experience|(?:work|employment|career) history|employment|internships?)$/;
-  const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/u;
-  // Strip only heading qualifiers. A sentence like "Presented project details"
-  // and a wrapped role like "Project Manager" must stay in the employment row.
-  const projectPrefix = /^(?:(?:academic|student|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|open source|community|list of|collection of|portfolio of|portfolio) ){1,3}/;
-  const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|reports?|highlights?|overviews?|summar(?:y|ies)|descriptions?|contributions?|showcases?|profiles?))?$)/;
-  const isProjectHeading = (title: string) => projectHeading.test(title.replace(projectPrefix, ""));
   const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
   const endsWork = (text: string) => projects.test(text) || other.test(text) ||
     /^(?:academic|volunteer|leadership|research) experience$/.test(text);
@@ -429,10 +430,11 @@ function sourcePortfolio(text: string): string | undefined {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const section = /^(?:(?:academic|selected|personal|work|professional|technical)\s+)?(?:projects?|education|skills|experience|summary|objective|references?|internships?|certifications?|achievements?)(?:$|\s*:|\s+\|)/i;
   const label = /^portfolio(?: url)?\s*:\s*/i;
-  const clarify = () => new V2Error("Put one complete HTTP or HTTPS portfolio URL on a single contact line.", 422);
+  const clarify = () => new V2Error("Put one complete HTTP or HTTPS portfolio URL on a single line starting with “Portfolio:”. Join any split URL first.", 422);
   let portfolio: string | undefined;
   for (let i = 0; i < Math.min(8, lines.length); i++) {
-    if (section.test(lines[i])) break;
+    const heading = employmentText(lines[i].split(/[|:]/, 1)[0] ?? "").replace(/ \d+$/, "");
+    if (section.test(lines[i]) || projects.test(heading) || isProjectHeading(heading)) break;
     const fields = lines[i].split(/[|•·]/).map(field => field.trim());
     for (const field of fields) {
       if (!label.test(field) && !/^https?:\/\//i.test(field)) continue;
@@ -440,11 +442,12 @@ function sourcePortfolio(text: string): string | undefined {
       if (!label.test(field) && /^https?:\/\/(?:www\.)?(?:github\.com|linkedin\.com)(?:[/?#]|$)/i.test(link)) continue;
 
       // Classic prints each link on its own line in chunks of 96 code points.
-      // Join only path-like continuations, never another address or URL.
-      if (fields.length === 1) {
+      // A lone word like "Projects" after a full chunk may be a path
+      // suffix or a real heading. Require confirmation before reserving a run.
+      if (fields.length === 1 && !label.test(field)) {
         while ([...lines[i]].length === 96) {
           const next = lines[i + 1];
-          if (!next || section.test(next) || /[\s:]/.test(next) || contactEmail.safeParse(next).success) break;
+          if (!next || /[\s:]/.test(next) || contactEmail.safeParse(next).success) break;
           if (!/[/?#]/.test(next) || /[|•·]/.test(next)) throw clarify();
           link += next;
           i++;
