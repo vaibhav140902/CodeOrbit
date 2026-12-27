@@ -60,17 +60,21 @@ export const ResumeDataSchema = z.object({
 
 export type ResumeData = z.infer<typeof ResumeDataSchema>;
 
+// Match the model input budgets; reject oversize inputs instead of silently omitting evidence.
+export const MAX_TAILOR_RESUME_CHARS = 14_000;
+export const MAX_TAILOR_JD_CHARS = 8_000;
+
 export const TailorRequestSchema = z.object({
   resumeText: z
     .string()
     .trim()
     .min(80, "Paste or upload at least 80 characters of resume text.")
-    .max(40000, "Resume text exceeds 40,000 characters."),
+    .max(MAX_TAILOR_RESUME_CHARS, "Resume text exceeds 14,000 characters. Shorten it before requesting feedback."),
   jobDescription: z
     .string()
     .trim()
     .min(40, "Paste at least 40 characters of the target job description.")
-    .max(12000, "Job description exceeds 12,000 characters."),
+    .max(MAX_TAILOR_JD_CHARS, "Job description exceeds 8,000 characters. Shorten it before requesting feedback."),
   targetRole: TargetRoleSchema.optional().default("sde"),
 });
 

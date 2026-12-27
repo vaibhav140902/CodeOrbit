@@ -8,6 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_RESUME_BYTES = 5_000_000;
+const MAX_EXTRACTED_TEXT_CHARS = 40_000;
 
 export async function POST(req: NextRequest) {
   try {
@@ -85,12 +86,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (cleaned.length > MAX_EXTRACTED_TEXT_CHARS) {
+      return NextResponse.json(
+        { message: "Extracted resume exceeds 40,000 characters. Upload a shorter resume or paste the relevant text directly." },
+        { status: 422, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
     const words = cleaned.split(/\s+/).filter(Boolean).length;
 
     return NextResponse.json(
       {
         fileName: file.name,
-        text: cleaned.slice(0, 15000),
+        text: cleaned,
         pages: pageCount,
         words,
         chars: cleaned.length,

@@ -45,6 +45,8 @@ function fixture(persistent, failFirst = false, modifyFirst = () => {}, storedRe
     hasSupabaseEnv: () => persistent,
     listActiveGrants: async () => [],
     ROLE_OPTIONS: [],
+    MAX_TAILOR_RESUME_CHARS: 14_000,
+    MAX_TAILOR_JD_CHARS: 8_000,
     TailorResponseSchema: { safeParse: data => ({ success: true, data }) },
     async store(path, options) {
       if (path.startsWith("v2_jobs?")) return [];

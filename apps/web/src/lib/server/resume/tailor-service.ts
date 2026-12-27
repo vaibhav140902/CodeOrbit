@@ -9,6 +9,8 @@ import {
 } from "@/lib/server/v2-store";
 import {
   ROLE_OPTIONS,
+  MAX_TAILOR_RESUME_CHARS,
+  MAX_TAILOR_JD_CHARS,
   TailorResponseSchema,
   type TailorRequest,
   type TailorResponse,
@@ -446,8 +448,8 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     "  }",
     "}",
     "",
-    `JOB_DESCRIPTION_DATA: ${JSON.stringify(input.jobDescription.slice(0, 8000))}`,
-    `RESUME_DATA: ${JSON.stringify(input.resumeText.slice(0, 14000))}`,
+    `JOB_DESCRIPTION_DATA: ${JSON.stringify(input.jobDescription)}`,
+    `RESUME_DATA: ${JSON.stringify(input.resumeText)}`,
   ].join("\n");
 
   const response = await fetch(
@@ -514,6 +516,12 @@ export async function tailorResumeWithAi(
   uid: string,
   input: TailorRequest
 ): Promise<TailorResponse & { cached: boolean; entitlement: AtsEntitlementStatus }> {
+  if (input.resumeText.length > MAX_TAILOR_RESUME_CHARS) {
+    throw new V2Error("Resume text exceeds 14,000 characters. Shorten it before requesting feedback.", 400);
+  }
+  if (input.jobDescription.length > MAX_TAILOR_JD_CHARS) {
+    throw new V2Error("Job description exceeds 8,000 characters. Shorten it before requesting feedback.", 400);
+  }
   const normalizedResume = input.resumeText.replace(/\r\n/g, "\n").trim();
   const normalizedJd = input.jobDescription.replace(/\r\n/g, "\n").trim();
   const cacheKey = digest(

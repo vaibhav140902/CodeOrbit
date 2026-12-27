@@ -142,8 +142,8 @@ export async function executeRoast(req: NextRequest, uid?: string) {
   if (jdRaw && !hasJd) {
     throw new V2Error("Paste at least 40 characters for a Job Description match, or leave blank.", 400);
   }
-  if (jdRaw.length > 8000) {
-    throw new V2Error("Job description exceeds 8,000 character limit.", 400);
+  if (jdRaw.length > 6_000) {
+    throw new V2Error("Job description exceeds 6,000 characters. Shorten it before requesting feedback.", 400);
   }
 
   const refHandle = String(form.get("ref") || "").trim().toLowerCase();
@@ -209,7 +209,7 @@ export async function executeRoast(req: NextRequest, uid?: string) {
         : "Write verdict and fixes in sharp, direct Indian software-engineering hiring language.";
 
     const jdPrompt = hasJd
-      ? `Also compare the resume against this JD and populate jdMatch: { matchedSignals: string[], missingSignals: string[], tailoredTip: string }. JD_DATA: ${JSON.stringify(jdRaw.slice(0, 6000))}`
+      ? `Also compare the resume against this JD and populate jdMatch: { matchedSignals: string[], missingSignals: string[], tailoredTip: string }. JD_DATA: ${JSON.stringify(jdRaw)}`
       : "Omit jdMatch.";
 
     const rawResult = await modelJson(
