@@ -369,18 +369,39 @@ function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]
 }
 
 const contactEmail = z.email().max(120);
+const contactLink = z.url({ protocol: /^https?$/ });
+
+// Only promote an address from the opening contact block. A unique address
+// elsewhere may belong to a referee or a project, even on a cached request.
+function hasContactPrefix(prefix: string): boolean {
+  const lines = prefix.split(/[\r\n]/).map(line => line.trim());
+  const before = (lines.pop() ?? "").replace(/[<(\[]$/, "").trim();
+  const above = lines.filter(Boolean);
+  const section = /^(?:projects|(?:work )?experience|skills)\b/i;
+  const thirdParty = /\b(?:references?|referees?|mentor|supervisor|helpdesk)\b|\bsupport(?:\s+e-?mail)?\s*[:|]?\s*$/i;
+  if (above.length > 2 || [...above, before].some(line => section.test(line) || thirdParty.test(line))) {
+    return false;
+  }
+  if (/(?:^|[|,;•·])\s*(?:e-?mail\s*:?)?$/i.test(before)) return true;
+  // Flat text can start with a full name followed by an address. A lone
+  // word before it may mean PDF extraction joined the surname to the email.
+  return above.length === 0 && /^[\p{L}\p{M}.'’-]+(?:\s+[\p{L}\p{M}.'’-]+){1,3}$/u.test(before);
+}
 
 function sourceEmail(text: string): string {
   // Use whole tokens so an invalid or overlong address cannot yield a valid suffix.
   let email: string | undefined;
-  const tokens = text.split(/[\s|,;<>()[\]•·]+/u);
-  for (const [index, token] of tokens.entries()) {
+  const tokens = Array.from(text.matchAll(/[^\s|,;<>()[\]•·]+/gu));
+  for (const [index, match] of tokens.entries()) {
+    const token = match[0];
     // Allow social handles and "Intern @ Company", but flag split addresses.
     if (!token.includes("@") || /^@[\w-]+$/.test(token)) continue;
-    if (token === "@" && !tokens[index + 1]?.includes(".")) continue;
+    if (token === "@" && !tokens[index + 1]?.[0].includes(".")) continue;
+    if (/^@[\w-]+\/[\w.-]+$/.test(token) || (/^https?:\/\//i.test(token) && contactLink.safeParse(token).success)) continue;
     const candidate = token.replace(/^(?:mailto|e-?mail):/i, "").replace(/\.$/, "");
-    if (!contactEmail.safeParse(candidate).success || (email && email !== candidate)) {
-      throw new V2Error("Check your resume text and keep one complete email address before retrying.", 422);
+    const consistent = email ? email === candidate : hasContactPrefix(text.slice(0, match.index));
+    if (!consistent || !contactEmail.safeParse(candidate).success) {
+      throw new V2Error("Use one complete email address on its own line at the top of your resume. Remove unrelated addresses.", 422);
     }
     email = candidate;
   }

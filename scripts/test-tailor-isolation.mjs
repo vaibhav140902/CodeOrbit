@@ -137,6 +137,32 @@ for (const persistent of [false, true]) {
     assert.equal(tailor.stats().calls, 1);
   });
 
+  test("require applicant contact evidence before a " + mode + " run", async () => {
+    const tailor = fixture(persistent, false, undefined, sampleResult());
+    for (const resumeText of [
+      input.resumeText + "\nReferences\nFaculty mentor: Dr Example\nMentor email: faculty@example.invalid",
+      input.resumeText + "\nProject support email: helpdesk@example.invalid",
+      "Mira Demo\nReferences\nEmail: faculty@example.invalid\n" + input.resumeText,
+      "Mira Demomira@example.invalid\n" + input.resumeText,
+    ]) {
+      await assert.rejects(tailor("mira", { ...input, resumeText }), { status: 422, message: /one complete email/i });
+    }
+    assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
+  });
+
+  for (const token of ["https://portfolio.example.invalid/@mira", "@angular/core"]) {
+    test("preserve the applicant email alongside " + token + " in " + mode, async () => {
+      const tailor = fixture(persistent);
+      const draft = { ...input, resumeText: "Mira Demo\n" + email + "\n" + token + "\n" + input.resumeText };
+      for (const cached of [false, true]) {
+        const result = await tailor("mira", draft);
+        assert.equal(result.cached, cached);
+        assert.equal(result.resume.header.email, email);
+      }
+      assert.equal(tailor.stats().calls, 1);
+    });
+  }
+
   test("resolve ambiguous or invalid email before reserving a " + mode + " run", async () => {
     const tailor = fixture(persistent);
     for (const contact of [email + ";other@example.invalid", "mira @ example.invalid", "mira@incomplete", "x".repeat(110) + "@example.invalid"]) {
@@ -159,6 +185,13 @@ test("replace stale cached email without mutating the saved job or rerunning the
   assert.equal(cached.resume.header.email, email);
   assert.equal(stale.resume.header.email, "mira@example.invalid");
   assert.equal(tailor.stats().calls, 0);
+});
+
+test("a job title above the contact line does not make it a third-party address", async () => {
+  for (const title of ["Support Engineer", "User Experience Designer"]) {
+    const draft = { ...input, resumeText: "Mira Demo\n" + title + "\nEmail: <" + email + ">\n" + input.resumeText };
+    assert.equal((await fixture(false)("mira", draft)).resume.header.email, email);
+  }
 });
 
 test("a social handle and job shorthand do not displace a clear address", async () => {
