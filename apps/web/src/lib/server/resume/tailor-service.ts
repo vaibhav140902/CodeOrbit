@@ -378,9 +378,17 @@ function hasContactPrefix(prefix: string): boolean {
   const before = (lines.pop() ?? "").replace(/[<(\[]$/, "").trim();
   const above = lines.filter(Boolean);
   const section = /^(?:projects|(?:work )?experience|skills)\b/i;
-  const thirdParty = /\b(?:references?|referees?|mentor|supervisor|helpdesk)\b|\bsupport(?:\s+e-?mail)?\s*[:|]?\s*$/i;
+  const thirdParty = /\b(?:references?|referees?|mentor|supervisor|helpdesk|emergency contact|(?:en|in)quir(?:y|ies))\b|\bsupport(?:\s+e-?mail)?\s*[:|]?\s*$/i;
   if (above.length > 2 || [...above, before].some(line => section.test(line) || thirdParty.test(line))) {
     return false;
+  }
+  // An extra line between the name and email can introduce someone else's
+  // contact block. Accept a labelled email under a recognized title or portfolio.
+  const previous = above.at(-1) ?? "";
+  const labelled = /^e-?mail\s*:?$/i.test(before);
+  if (/https?:\/\//i.test(previous)) return labelled && contactLink.safeParse(previous).success;
+  if (above.length === 2) {
+    return labelled && /\b(?:engineer|developer|designer|analyst|scientist|manager|intern|student|graduate)$/i.test(previous);
   }
   if (/(?:^|[|,;•·])\s*(?:e-?mail\s*:?)?$/i.test(before)) return true;
   // Flat text can start with a full name followed by an address. A lone
@@ -398,10 +406,16 @@ function sourceEmail(text: string): string {
     if (!token.includes("@") || /^@[\w-]+$/.test(token)) continue;
     if (token === "@" && !tokens[index + 1]?.[0].includes(".")) continue;
     if (/^@[\w-]+\/[\w.-]+$/.test(token) || (/^https?:\/\//i.test(token) && contactLink.safeParse(token).success)) continue;
+    // Classic can wrap a portfolio across lines. A /@handle path segment
+    // after a URL is not a mailbox. Never skip a standalone email this way.
+    const previous = tokens[index - 1];
+    if (previous && /^(?:[\w.-]+\/)*@[\w.-]+(?:\/[\w.-]+)+$/.test(token) && /^https?:\/\//i.test(previous[0]) &&
+        /^[ \t]*\r?\n[ \t]*$/.test(text.slice(previous.index + previous[0].length, match.index)) &&
+        contactLink.safeParse(previous[0] + token).success) continue;
     const candidate = token.replace(/^(?:mailto|e-?mail):/i, "").replace(/\.$/, "");
     const consistent = email ? email === candidate : hasContactPrefix(text.slice(0, match.index));
     if (!consistent || !contactEmail.safeParse(candidate).success) {
-      throw new V2Error("Use one complete email address on its own line at the top of your resume. Remove unrelated addresses.", 422);
+      throw new V2Error("Place one complete email address on the first line if you have one. Remove unrelated addresses and join any split links.", 422);
     }
     email = candidate;
   }

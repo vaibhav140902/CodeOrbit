@@ -150,6 +150,46 @@ for (const persistent of [false, true]) {
     assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
   });
 
+  const portfolio = "https://portfolio.example.invalid/university/computer-science/undergraduate/final-year-projects/";
+  for (const heading of ["Emergency contact", "Project enquiries", "Campus placement office", portfolio]) {
+    test("clarify a possible third-party or URL address after " + heading + " in " + mode, async () => {
+      const address = heading === portfolio ? "office@example.invalid" : "Email: office@example.invalid";
+      const draft = { ...input, resumeText: ["Mira Demo", heading, address, input.resumeText].join("\n") };
+      const tailor = fixture(persistent, false, undefined, sampleResult());
+      await assert.rejects(tailor("mira", draft), { status: 422, message: /one complete email/i });
+      assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
+    });
+  }
+
+  test("distinguish a labelled address from a portfolio path in " + mode, async () => {
+    for (const [header, expected] of [
+      [portfolio + "\nEmail: " + email, email],
+      [portfolio + "office@example.invalid", "Email not provided"],
+    ]) {
+      const draft = { ...input, resumeText: "Mira Demo\n" + header + "\n" + input.resumeText };
+      const tailor = fixture(persistent);
+      assert.equal((await tailor("mira", draft)).resume.header.email, expected);
+    }
+  });
+
+  test("keep a Classic wrapped handle separate from contact evidence in " + mode, async () => {
+    const path = "2026/@mira/sql-bus-routes";
+    assert.equal(portfolio.length, 96);
+    const draft = { ...input, resumeText: ["Mira Demo", email, portfolio, path, input.resumeText].join("\n") };
+    const tailor = fixture(persistent, false, result => { result.resume.header.portfolio = portfolio + path; });
+    for (const cached of [false, true]) {
+      const result = await tailor("mira", draft);
+      assert.equal(result.cached, cached);
+      assert.equal(result.resume.header.email, email);
+      assert.equal(result.resume.header.portfolio, portfolio + path);
+    }
+    assert.equal(tailor.stats().calls, 1);
+    for (const token of ["other@example.invalid", "other@example.invalid/@mira/project"]) {
+      const conflict = { ...draft, resumeText: draft.resumeText.replace(path, token) };
+      await assert.rejects(tailor("mira", conflict), { status: 422 });
+    }
+  });
+
   for (const token of ["https://portfolio.example.invalid/@mira", "@angular/core"]) {
     test("preserve the applicant email alongside " + token + " in " + mode, async () => {
       const tailor = fixture(persistent);
