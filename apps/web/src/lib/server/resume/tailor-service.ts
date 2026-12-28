@@ -428,12 +428,12 @@ type SocialLinks = { github?: string; linkedin?: string };
 
 // Accept personal profile paths only. A repository or company page does not
 // establish a personal account. Preserve the exact spelling from the draft.
-function readSocialProfile(field: string, links: SocialLinks | undefined): boolean {
+function readSocialProfile(field: string, links: SocialLinks | undefined, nextLine: string): boolean {
   const label = /^(github|linkedin)(?: url)?\s*:\s*/i.exec(field);
   const value = field.slice(label?.[0].length ?? 0);
   const host = /^(?:https?:\/\/)?(?:(?:www\.)?github\.com|(?:www\.|[a-z]{2}\.)?linkedin\.com)(?=[/?#]|$)/i.exec(value);
   if (!links) return !!host;
-  const clarify = () => new V2Error("Use one complete personal profile per site. Join split URLs and start each line with “GitHub:” or “LinkedIn:”.", 422);
+  const clarify = () => new V2Error("Use one complete personal profile per site. Join split URLs on one line. Label each profile “GitHub:” or “LinkedIn:” and label any separate field below it.", 422);
   if (!host) {
     if (label && /^https?:\/\//i.test(value)) throw clarify();
     return false;
@@ -449,9 +449,19 @@ function readSocialProfile(field: string, links: SocialLinks | undefined): boole
     if (label) throw clarify();
     return true;
   }
+  // A PDF can wrap a handle at any width, even after a site label.
+  // Don't guess whether an isolated token belongs to the handle or a new field.
+  if (/^[\p{L}\p{N}_%-]+\/?$/u.test(nextLine) || /^[/?#&]\S+$/.test(nextLine)) throw clarify();
   if (links[site] && links[site] !== value) throw clarify();
   links[site] = value;
   return true;
+}
+
+// A role can have a qualifier ("Project Mentor:"). A city like "Mentor, OH" is a location.
+function startsOtherContact(field: string): boolean {
+  const role = field.split(":", 1)[0].trim();
+  return /(?:^|\s)(?:references?|referees?|mentors?|supervisors?|emergency contact)$/i.test(role)
+    || /^(?:references?|referees?|mentors?|supervisors?|emergency contact)\s/i.test(role);
 }
 
 // Read only the opening contact block, excluding projects and the JD.
@@ -467,9 +477,12 @@ function sourceHeaderLinks(text: string) {
     const heading = employmentText(lines[i].split(/[|:]/, 1)[0] ?? "").replace(/ \d+$/, "");
     if (section.test(lines[i]) || projects.test(heading) || isProjectHeading(heading)) break;
     const fields = lines[i].split(/[|•·]/).map(field => field.trim());
-    for (const field of fields) {
-      if (/^(?:references?|referees?|mentor|supervisor|emergency contact)\b/i.test(field)) inApplicantBlock = false;
-      if (readSocialProfile(field, inApplicantBlock ? social : undefined)) continue;
+    const followingLine = lines[i + 1] ?? "";
+    const continuation = section.test(followingLine) || startsOtherContact(followingLine) ? "" : followingLine;
+    for (const [index, field] of fields.entries()) {
+      if (startsOtherContact(field)) inApplicantBlock = false;
+      const nextLine = index === fields.length - 1 ? continuation : "";
+      if (readSocialProfile(field, inApplicantBlock ? social : undefined, nextLine)) continue;
       if (!label.test(field) && !/^https?:\/\//i.test(field)) continue;
       let link = field.replace(label, "");
 

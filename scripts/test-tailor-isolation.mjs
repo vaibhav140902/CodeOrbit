@@ -236,6 +236,15 @@ for (const [name, contact, expected] of [
   ["repository and company", github + "/library\nhttps://linkedin.com/company/fictional", {}],
   ["project only", "Final Year Projects\nCampus Map\n" + github + "\n" + linkedin, {}],
   ["referee", "Mentor:\n" + github + "\n" + linkedin, {}],
+  ["project mentor", "Project Mentor:\n" + linkedin + "\n" + github, {}],
+  ["qualified referee", "Academic Supervisor: Demo\nLinkedIn: " + linkedin, {}],
+  ["own before mentor", "GitHub: " + github + "\nProject Mentor:\n" + otherProfiles.github, { github }],
+  ["city named Mentor", "Mentor, OH\n" + linkedin + "\n" + github, { linkedin, github }],
+  ["city and labels", "Mentor, OH\nLinkedIn: " + linkedin + "\nGitHub: " + github, { linkedin, github }],
+  ["labelled location", "Location: Mentor, OH\n" + linkedin + "\n" + github, { linkedin, github }],
+  ["other city", "Dayton, OH\n" + linkedin + "\n" + github, { linkedin, github }],
+  ["complete profile before a section", linkedin + "\nSkills\nJava", { linkedin }],
+  ["complete profile before mentor", linkedin + "\nMentor\n" + github, { linkedin }],
   ["single", "github.com/fictional-demo-271-ng", { github: "github.com/fictional-demo-271-ng" }],
 ]) {
   test("source social links from the contact block only: " + name, async () => {
@@ -261,6 +270,30 @@ for (const [name, contact, expected] of [
     }
     assert.equal(stale.resume.header.github, otherProfiles.github);
     assert.equal(stale.resume.header.linkedin, otherProfiles.linkedin);
+  });
+}
+
+for (const [prefix, suffix] of [
+  [linkedin, "-graduate"],
+  ["LinkedIn: " + linkedin.padEnd(96, "x"), "-graduate"],
+  ["GitHub: " + github + "-", "graduate"],
+  [github, "-demo"],
+]) {
+  test("clarify wrapped profile before spending a run or showing a saved job: " + prefix, async () => {
+    const split = portfolioDraft(prefix + "\n" + suffix);
+    const joined = portfolioDraft(prefix + suffix);
+    const site = prefix.includes("github.com") ? "github" : "linkedin";
+    const url = (prefix + suffix).replace(/^(?:LinkedIn|GitHub): /, "");
+    for (const saved of [undefined, sampleResult()]) {
+      const tailor = fixture(true, false, undefined, saved);
+      await assert.rejects(tailor("mira", split), { status: 422, message: /join split/i });
+      assert.deepEqual(tailor.stats(), { calls: 0, reservations: 0, saved: [] });
+      assert.equal((await tailor("mira", joined)).resume.header[site], url);
+      const repeat = await tailor("mira", joined);
+      assert.equal(repeat.cached, true);
+      assert.equal(repeat.resume.header[site], url);
+      assert.equal(tailor.stats().calls, saved ? 0 : 1);
+    }
   });
 }
 
