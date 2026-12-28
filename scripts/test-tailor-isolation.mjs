@@ -225,6 +225,59 @@ const portfolioDraft = header => ({
   jobDescription: input.jobDescription + " Visit https://portfolio.example.invalid/@other",
 });
 
+const github = "https://github.com/fictional-demo-271-ng";
+const linkedin = "https://www.linkedin.com/in/fictional-demo-271-ng";
+const otherProfiles = { github: github + "-other", linkedin: linkedin + "-other" };
+
+for (const [name, contact, expected] of [
+  ["standalone", linkedin + "\n" + github, { github, linkedin }],
+  ["labelled", "GitHub: " + github + " | LinkedIn URL: " + linkedin + "/", { github, linkedin: linkedin + "/" }],
+  ["absent", "", {}],
+  ["repository and company", github + "/library\nhttps://linkedin.com/company/fictional", {}],
+  ["project only", "Final Year Projects\nCampus Map\n" + github + "\n" + linkedin, {}],
+  ["referee", "Mentor:\n" + github + "\n" + linkedin, {}],
+  ["single", "github.com/fictional-demo-271-ng", { github: "github.com/fictional-demo-271-ng" }],
+]) {
+  test("source social links from the contact block only: " + name, async () => {
+    const draft = portfolioDraft(contact);
+    draft.jobDescription += " " + otherProfiles.github + " " + otherProfiles.linkedin;
+    const substitute = result => Object.assign(result.resume.header, otherProfiles);
+    const stale = sampleResult();
+    substitute(stale);
+    const check = result => {
+      assert.equal(result.resume.header.github, expected.github);
+      assert.equal(result.resume.header.linkedin, expected.linkedin);
+    };
+    for (const tailor of [
+      fixture(false, false, substitute),
+      fixture(true, false, substitute),
+      fixture(true, false, undefined, stale),
+    ]) {
+      check(await tailor("mira", draft));
+      const repeat = await tailor("mira", draft);
+      assert.equal(repeat.cached, true);
+      check(repeat);
+      tailor.stats().saved.forEach(check);
+    }
+    assert.equal(stale.resume.header.github, otherProfiles.github);
+    assert.equal(stale.resume.header.linkedin, otherProfiles.linkedin);
+  });
+}
+
+test("clarify ambiguous social links before lookup or usage, then accept the corrected profile", async () => {
+  const tailor = fixture(true);
+  const chunk = linkedin.padEnd(96, "x");
+  for (const contact of [github + "\n" + otherProfiles.github, linkedin + " | " + otherProfiles.linkedin,
+    chunk + "\nextra", linkedin.padEnd(201, "x"), "GitHub: " + linkedin, "LinkedIn: https://example.invalid/in/demo"]) {
+    await assert.rejects(tailor("mira", portfolioDraft(contact)), { status: 422, message: /GitHub|LinkedIn/ });
+  }
+  assert.equal(tailor.stats().reservations, 0);
+  assert.equal(tailor.stats().calls, 0);
+  const corrected = await tailor("mira", portfolioDraft("LinkedIn: " + chunk));
+  assert.equal(corrected.resume.header.linkedin, chunk);
+  assert.equal(tailor.stats().calls, 1);
+});
+
 for (const [name, sourceLink, returned] of [
   ["substituted", profile, "https://portfolio.example.invalid/@other"],
   ["truncated", prefix + "\n2026/@mira/sql-bus-routes", prefix],

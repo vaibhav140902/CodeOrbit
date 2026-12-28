@@ -424,9 +424,40 @@ function sourceEmail(text: string): string {
   return email ?? "Email not provided";
 }
 
-// Read only the opening contact block. A project URL or a JD link is not
-// evidence for the applicant's portfolio.
-function sourcePortfolio(text: string): string | undefined {
+type SocialLinks = { github?: string; linkedin?: string };
+
+// Accept personal profile paths only. A repository or company page does not
+// establish a personal account. Preserve the exact spelling from the draft.
+function readSocialProfile(field: string, links: SocialLinks | undefined): boolean {
+  const label = /^(github|linkedin)(?: url)?\s*:\s*/i.exec(field);
+  const value = field.slice(label?.[0].length ?? 0);
+  const host = /^(?:https?:\/\/)?(?:(?:www\.)?github\.com|(?:www\.|[a-z]{2}\.)?linkedin\.com)(?=[/?#]|$)/i.exec(value);
+  if (!links) return !!host;
+  const clarify = () => new V2Error("Use one complete personal profile per site. Join split URLs and start each line with “GitHub:” or “LinkedIn:”.", 422);
+  if (!host) {
+    if (label && /^https?:\/\//i.test(value)) throw clarify();
+    return false;
+  }
+  const site = /github\.com$/i.test(host[0]) ? "github" : "linkedin";
+  const path = value.slice(host[0].length).split(/[?#]/, 1)[0];
+  const profile = site === "github" ? /^\/[a-z0-9-]+\/?$/i : /^\/in\/[\p{L}\p{N}_%-]+\/?$/iu;
+  // A full Classic line can be only the first chunk of a longer link.
+  if (!label && [...value].length === 96) throw clarify();
+  if (label && label[1].toLowerCase() !== site) throw clarify();
+  if (value.length > 200 || /[\s\\]/.test(value)) throw clarify();
+  if (!profile.test(path)) {
+    if (label) throw clarify();
+    return true;
+  }
+  if (links[site] && links[site] !== value) throw clarify();
+  links[site] = value;
+  return true;
+}
+
+// Read only the opening contact block, excluding projects and the JD.
+function sourceHeaderLinks(text: string) {
+  const social: SocialLinks = {};
+  let inApplicantBlock = true;
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const section = /^(?:(?:academic|selected|personal|work|professional|technical)\s+)?(?:projects?|education|skills|experience|summary|objective|references?|internships?|certifications?|achievements?)(?:$|\s*:|\s+\|)/i;
   const label = /^portfolio(?: url)?\s*:\s*/i;
@@ -437,9 +468,10 @@ function sourcePortfolio(text: string): string | undefined {
     if (section.test(lines[i]) || projects.test(heading) || isProjectHeading(heading)) break;
     const fields = lines[i].split(/[|•·]/).map(field => field.trim());
     for (const field of fields) {
+      if (/^(?:references?|referees?|mentor|supervisor|emergency contact)\b/i.test(field)) inApplicantBlock = false;
+      if (readSocialProfile(field, inApplicantBlock ? social : undefined)) continue;
       if (!label.test(field) && !/^https?:\/\//i.test(field)) continue;
       let link = field.replace(label, "");
-      if (!label.test(field) && /^https?:\/\/(?:www\.)?(?:github\.com|linkedin\.com)(?:[/?#]|$)/i.test(link)) continue;
 
       // Classic prints each link on its own line in chunks of 96 code points.
       // A lone word like "Projects" after a full chunk may be a path
@@ -460,7 +492,7 @@ function sourcePortfolio(text: string): string | undefined {
       portfolio = link;
     }
   }
-  return portfolio;
+  return { portfolio, github: social.github, linkedin: social.linkedin };
 }
 
 function assertTailorEvidence(input: TailorRequest, data: TailorResponse): void {
@@ -620,11 +652,11 @@ export async function tailorResumeWithAi(
   const normalizedResume = input.resumeText.replace(/\r\n/g, "\n").trim();
   const normalizedJd = input.jobDescription.replace(/\r\n/g, "\n").trim();
   const email = sourceEmail(normalizedResume);
-  const portfolio = sourcePortfolio(normalizedResume);
+  const links = sourceHeaderLinks(normalizedResume);
   // Recheck prior results too. Never trust a model or saved job for these fields.
   const verified = (data: TailorResponse): TailorResponse => {
     assertTailorEvidence(input, data);
-    const header = { ...data.resume.header, email, portfolio };
+    const header = { ...data.resume.header, email, ...links };
     return { ...data, resume: { ...data.resume, header } };
   };
   const cacheKey = digest(
