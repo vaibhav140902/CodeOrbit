@@ -89,7 +89,7 @@ function Editor({ clear }: { clear: () => void }) {
     setError("");
   }
 
-  function field(name: string, label: string, maxLength: number, required = false,
+  function field(name: string, label: string, maxLength: number | undefined, required = false,
     type: "text" | "email" | "url" | "tel" | "textarea" = "text", group?: Group, index = 0) {
     const row = group ? rows[group][index] : details;
     const fieldId = type === "url" || type === "email" ? "classic-" + name + "-" + index : undefined;
@@ -220,7 +220,8 @@ function Editor({ clear }: { clear: () => void }) {
                 {field("portfolio", "Portfolio URL", 200, false, "url")}
               </details>
               {field("summary", "Summary", 340, false, "textarea")}
-              {field("skills", "Skills, separated by commas", 552, true)}
+              {/* Validate the parsed skill items on download so separators never cut off a valid paste. */}
+              {field("skills", "Skills, separated by commas", undefined, true)}
             </section>
             {groups.map(group => {
               const section = sections[group];

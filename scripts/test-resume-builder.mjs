@@ -10,7 +10,7 @@ const origin = "http://127.0.0.1:" + port;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 try {
   for (const width of [1280, 375]) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, acceptDownloads: true });
+    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 375, acceptDownloads: true });
     await context.route("**/*", route => new URL(route.request().url()).origin === origin
       ? route.continue() : route.abort());
     const studio = await context.newPage();
@@ -158,6 +158,48 @@ try {
     assert.ok(revised.includes(project), "Downloaded PDF changed or clipped the project URL");
     assert.ok(revised.includes(portfolio), "Downloaded PDF changed or clipped the portfolio URL");
     assert.doesNotMatch(revised, /example\.invalid\/(library|portfolio)/);
+
+    // A list of 12 valid skills must survive native input, preview, POST and PDF.
+    const skillInput = field("Skills, separated by commas");
+    const fullSkills = Array.from("ABCDEFGHIJKL", letter =>
+      ("Fictional skill " + letter + " ").padEnd(37, "x") + " End000" + letter);
+    const technologySkills = Array.from("ABCDEFGHIJK", letter =>
+      "Skill " + letter + " for designing fictional route mapsxxx")
+      .concat("Building accessible widgets in JavaScript");
+    const pasteSkills = async value => {
+      await skillInput.fill("");
+      await skillInput.click();
+      await page.keyboard.insertText(value);
+      assert.equal(await skillInput.inputValue(), value, "The skills field clipped the paste");
+    };
+    for (const [items, spaced, length] of [
+      [fullSkills, 0, 551], [fullSkills, 1, 552], [fullSkills, 2, 553], [fullSkills, 11, 562],
+      [technologySkills, 0, 547], [technologySkills, 11, 558],
+    ]) {
+      const value = items.map((item, index) =>
+        index === 0 ? item : (index <= spaced ? ", " : ",") + item).join("");
+      assert.equal(value.length, length);
+      await pasteSkills(value);
+      assert.ok((await preview.innerText()).includes(items.join(", ")));
+      const beforeDownload = requests.length;
+      const pdfText = (await downloadText()).replace(/\s+/g, "");
+      assert.equal(requests.length, beforeDownload + 1);
+      assert.deepEqual(requests.at(-1).postDataJSON().resume.skills, [{ category: "Skills", items }]);
+      for (const skill of items) {
+        assert.ok(pdfText.includes(skill.replace(/\s+/g, "")), "PDF clipped a valid skill: " + skill);
+      }
+    }
+    for (const items of [fullSkills.concat("Extra skill"), ["x".repeat(46)], [" ", " "]]) {
+      const value = items.join(", ");
+      await pasteSkills(value);
+      const beforeValidation = requests.length;
+      await submit();
+      await page.getByRole("alert").filter({ hasText: /Enter 1–12 skills/ }).waitFor();
+      assert.equal(await skillInput.inputValue(), value, "Validation discarded learner input");
+      assert.equal(requests.length, beforeValidation, "Invalid skills sent the draft");
+    }
+    await pasteSkills("Java, SQL");
+    assert.equal(await page.getByRole("alert").count(), 0);
 
     // Simulate a response that stalls after its headers arrive.
     await page.clock.install();
