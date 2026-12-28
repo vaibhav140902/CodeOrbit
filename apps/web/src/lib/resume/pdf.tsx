@@ -43,7 +43,8 @@ function createStyles(template: TemplateId) {
       fontFamily: isEditorial ? "Times-Roman" : "Helvetica-Bold",
       fontSize: isEditorial ? 21 : 18,
       letterSpacing: -0.3,
-      marginBottom: 4,
+      // Keep the Classic email separate from the name in extracted PDF text.
+      marginBottom: template === "classic" ? 10 : 4,
       color: "#141413",
     },
     contact: {

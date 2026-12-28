@@ -74,6 +74,15 @@ const first = await post(exact, 200);
 assert.match(first.text, /Café library project/);
 assert.equal(first.total, 1);
 
+// D-29-contact-boundary: substring checks also pass when the surname
+// becomes part of the email address on reimport into ATS Studio.
+for (const fullName of ["Mira", "Mira Demo", "Nia Test", "Aria Example", "Kiran Sample", "Dev Ray", "Jordan Fictional Student"]) {
+  const header = { fullName, email: "mira@example.invalid" };
+  const parsed = await post(JSON.stringify({ ...payload, resume: { ...resume, header } }), 200, "application/json", fullName);
+  const text = parsed.text.trim().replace(/\s+/g, " ");
+  assert.ok(text.startsWith(fullName + " " + header.email + " "), "Classic must separate the name and email on reimport");
+}
+
 // Pasted text may carry combining accents. Preserve the same selectable
 // name and project text without changing URL paths or relaxing input limits.
 const decomposed = {
