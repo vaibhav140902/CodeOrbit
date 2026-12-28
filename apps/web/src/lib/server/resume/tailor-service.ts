@@ -517,11 +517,22 @@ function sourceHeaderLinks(text: string) {
 // A name, mailbox or link is not evidence of a skill. Keep a boundary
 // where a contact was removed so phrases can't match across it.
 function skillEvidence(text: string, fullName?: string): string {
-  // Keep technology lists like Node.js/React and .NET/C# intact.
   const bareLink = /^(?:[\w-]+:)?[\w-]+(?:\.[\w-]+)*\.(?!js\/)[a-z]{2,}[/?#]/i;
+  // ASP.NET/C# resembles a bare domain with a path. Only exempt the stack
+  // itself, never a qualified URL or a stack followed by more path segments.
+  const dotNetStack = /^asp\.net\/c#[.,;:!?]*$/i;
   const parts = text.normalize("NFKC").trim()
-    .replace(/[^\s|•·<>()[\]]+/gu, token =>
-      /@|https?:\/\/|^www\./i.test(token) || bareLink.test(token) ? "\0" : token)
+    .replace(/[^\s|•·<>]+/gu, token => {
+      // Keep any skill before a parenthesized link, but discard the entire
+      // link, including path segments inside parentheses or brackets.
+      for (const part of token.matchAll(/[^()[\]]+/g)) {
+        const value = part[0];
+        if (/@|https?:\/\/|^www\./i.test(value) || (bareLink.test(value) && !dotNetStack.test(value))) {
+          return token.slice(0, part.index) + "\0";
+        }
+      }
+      return token;
+    })
     .split("\0");
   if (fullName) {
     // A generated header may omit the applicant's middle initial.

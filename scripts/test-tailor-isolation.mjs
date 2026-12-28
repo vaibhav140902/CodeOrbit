@@ -456,6 +456,12 @@ for (const [field, header, term, claim] of [
   ["name without email", "Tara R Demo", "R", "match"],
   ["flat name", "Tara R Demo | tara@example.invalid", "R", "match"],
   ["portfolio", "Tara Demo\nhttps://portfolio.example.invalid/go/tara", "Go", "stack"],
+  ["portfolio parentheses", "Tara Demo\nhttps://portfolio.example.invalid/projects/(go)/tara", "Go", "skill"],
+  ["portfolio match", "Tara Demo\nhttps://portfolio.example.invalid/projects/(go)/tara", "Go", "match"],
+  ["square brackets", "Tara Demo\nhttps://portfolio.example.invalid/projects/[go]/tara", "Go", "stack"],
+  ["qualified stack URL", "Tara Demo\nhttps://asp.net/C#", "ASP.NET", "match"],
+  ["stack with a path", "Tara Demo\nasp.net/C#/go", "Go", "match"],
+  ["bare path in parentheses", "Tara Demo\n(portfolio.example.net/(go)/tara)", "Go", "match"],
   ["bare link", "Tara Demo\nportfolio.example.net/go/tara", "Go", "match"],
   ["profile", "Tara Demo\ngithub.com/go", "Go", "match"],
   ["email", "Tara Demo\ntara+java@example.invalid", "Java", "skill"],
@@ -493,6 +499,48 @@ for (const [field, header, term, claim] of [
       assert.equal(tailor.stats().calls, 2);
       const supported = { ...draft, resumeText: draft.resumeText + "\nBuilt a tool with " + term + "." };
       assert.equal((await fixture(persistent, false, invent)("tara", supported)).cached, false);
+    }
+  });
+}
+
+test("a link following a genuine skill does not hide the skill", async () => {
+  const draft = { ...input, resumeText: "Mira Demo\nSkills: Java(https://example.invalid/demo), SQL\nBuilt the transit planner." };
+  assert.equal((await fixture(false)("mira", draft)).cached, false);
+});
+
+test("exclude a parenthesized path from JD matches even when the CV lists the skill", async () => {
+  const draft = { ...input, jobDescription: "SQL developer. See https://example.invalid/jobs/(java)/apply" };
+  const stored = fixture(true, false, undefined, sampleResult());
+  await assert.rejects(stored("mira", draft), { status: 422 });
+  assert.equal(stored.stats().calls, 0);
+  for (const persistent of [false, true]) {
+    const tailor = fixture(persistent);
+    await assert.rejects(tailor("mira", draft), { status: 422 });
+    assert.equal(tailor.stats().saved.length, 0);
+    const corrected = { ...draft, jobDescription: "Java and " + draft.jobDescription };
+    assert.equal((await tailor("mira", corrected)).cached, false);
+    assert.equal((await tailor("mira", corrected)).cached, true);
+  }
+});
+
+for (const field of ["resumeText", "jobDescription"]) {
+  test("accept ASP.NET and C# with either slash spacing in " + field, async () => {
+    for (const pair of ["ASP.NET/C#", "ASP.NET / C#"]) {
+      const draft = {
+        ...input,
+        resumeText: input.resumeText + "\nSkills: " + (field === "resumeText" ? pair : "ASP.NET"),
+        jobDescription: input.jobDescription + " Also using " + (field === "jobDescription" ? pair : "ASP.NET") + ".",
+      };
+      const addStack = result => {
+        result.resume.skills[0].items.push(field === "resumeText" ? pair : "ASP.NET");
+        result.matchedKeywords.push("ASP.NET");
+      };
+      const tailor = fixture(true, false, addStack);
+      for (const cached of [false, true]) {
+        const result = await tailor("mira", draft);
+        assert.equal(result.cached, cached);
+        assert.equal(result.matchedKeywords.at(-1), "ASP.NET");
+      }
     }
   });
 }
