@@ -451,6 +451,68 @@ test("an email-free draft still gets feedback without a fabricated address", asy
   assert.equal(result.resume.header.email, "Email not provided");
 });
 
+for (const [field, header, term, claim] of [
+  ["initial", "Tara R Demo\ntara@example.invalid", "R", "skill"],
+  ["name without email", "Tara R Demo", "R", "match"],
+  ["flat name", "Tara R Demo | tara@example.invalid", "R", "match"],
+  ["portfolio", "Tara Demo\nhttps://portfolio.example.invalid/go/tara", "Go", "stack"],
+  ["bare link", "Tara Demo\nportfolio.example.net/go/tara", "Go", "match"],
+  ["profile", "Tara Demo\ngithub.com/go", "Go", "match"],
+  ["email", "Tara Demo\ntara+java@example.invalid", "Java", "skill"],
+  ["email match", "Tara Demo\ntara+java@example.invalid", "Java", "match"],
+]) {
+  test("exclude contact-only evidence from fresh and stored results: " + field, async () => {
+    const draft = {
+      ...input,
+      resumeText: header + "\nSkills: JavaScript\nProjects\nBuilt a fictional transit map for bus passengers using timetable data.",
+      jobDescription: ("Seeking a developer fluent in " + term).padEnd(39) + ".",
+    };
+    const grounded = result => {
+      result.resume.header.fullName = "Tara Demo"; // The model may omit an initial.
+      result.resume.skills[0].items = ["JavaScript"];
+      result.resume.projects[0].techStack = ["JavaScript"];
+      result.matchedKeywords = [];
+    };
+    const invent = result => {
+      grounded(result);
+      if (claim === "skill") result.resume.skills[0].items.push(term);
+      if (claim === "stack") result.resume.projects[0].techStack.push(term);
+      if (claim === "match") result.matchedKeywords.push(term);
+    };
+    const stale = sampleResult();
+    invent(stale);
+    const stored = fixture(true, false, grounded, stale);
+    await assert.rejects(stored("tara", draft), { status: 422 });
+    assert.equal(stored.stats().calls, 0);
+    for (const persistent of [false, true]) {
+      const tailor = fixture(persistent, false, invent, undefined, grounded);
+      await assert.rejects(tailor("tara", draft), { status: 422 });
+      assert.equal(tailor.stats().saved.length, 0);
+      assert.equal((await tailor("tara", draft)).cached, false);
+      assert.equal((await tailor("tara", draft)).cached, true);
+      assert.equal(tailor.stats().calls, 2);
+      const supported = { ...draft, resumeText: draft.resumeText + "\nBuilt a tool with " + term + "." };
+      assert.equal((await fixture(persistent, false, invent)("tara", supported)).cached, false);
+    }
+  });
+}
+
+test("exclude wrapped URLs, unrelated model names and JD contacts without erasing real skills", async () => {
+  const invent = result => result.resume.skills[0].items.push("Go");
+  for (const header of ["Tara Go Demo\ntara@example.invalid", "Tara Demo\n" + prefix + "\ngo/tara"]) {
+    await assert.rejects(fixture(false, false, invent)("tara", {
+      ...input, resumeText: header + "\nSkills: Java and SQL\n" + input.resumeText,
+    }), { status: 422 });
+  }
+  await assert.rejects(fixture(false)("tara", {
+    ...input, jobDescription: "Seeking SQL developers. Contact jobs+java@example.invalid",
+  }), { status: 422 });
+  const result = await fixture(false, false, data => {
+    data.resume.skills[0].items.push("Node.js", "React", "Go");
+  })("tara", { ...input, resumeText: input.resumeText + "\nSkills: Node.js/React, Go" });
+  assert.equal(result.cached, false);
+});
+
 for (const [field, invent] of [
   ["skill", result => result.resume.skills[0].items.push("Redis")],
   ["match", result => result.matchedKeywords.push("Redis")],

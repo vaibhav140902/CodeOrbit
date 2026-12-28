@@ -467,6 +467,7 @@ function startsOtherContact(field: string): boolean {
 // Read only the opening contact block, excluding projects and the JD.
 function sourceHeaderLinks(text: string) {
   const social: SocialLinks = {};
+  const continuations = new Set<number>();
   let inApplicantBlock = true;
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const section = /^(?:(?:academic|selected|personal|work|professional|technical)\s+)?(?:projects?|education|skills|experience|summary|objective|references?|internships?|certifications?|achievements?)(?:$|\s*:|\s+\|)/i;
@@ -496,6 +497,7 @@ function sourceHeaderLinks(text: string) {
           if (!/[/?#]/.test(next) || /[|•·]/.test(next)) throw clarify();
           link += next;
           i++;
+          continuations.add(i);
         }
       }
       if (link.length > 200 || /[\s\\]/.test(link) || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(link)
@@ -505,14 +507,45 @@ function sourceHeaderLinks(text: string) {
       portfolio = link;
     }
   }
-  return { portfolio, github: social.github, linkedin: social.linkedin };
+  return {
+    links: { portfolio, github: social.github, linkedin: social.linkedin },
+    // Exclude path fragments even when Classic wrapped them onto another line.
+    skillText: lines.filter((_, index) => !continuations.has(index)).join("\n"),
+  };
 }
 
-function assertTailorEvidence(input: TailorRequest, data: TailorResponse): void {
+// A name, mailbox or link is not evidence of a skill. Keep a boundary
+// where a contact was removed so phrases can't match across it.
+function skillEvidence(text: string, fullName?: string): string {
+  // Keep technology lists like Node.js/React and .NET/C# intact.
+  const bareLink = /^(?:[\w-]+:)?[\w-]+(?:\.[\w-]+)*\.(?!js\/)[a-z]{2,}[/?#]/i;
+  const parts = text.normalize("NFKC").trim()
+    .replace(/[^\s|•·<>()[\]]+/gu, token =>
+      /@|https?:\/\/|^www\./i.test(token) || bareLink.test(token) ? "\0" : token)
+    .split("\0");
+  if (fullName) {
+    // A generated header may omit the applicant's middle initial.
+    const first = parts[0].replace(/^(?:full\s+)?name\s*:\s*/i, "");
+    const field = first.split(/[\r\n|•·]/, 1)[0].trim();
+    const name = evidenceText(fullName);
+    const withoutInitials = field.replace(/(?<=\s)\p{L}\.?(?=\s)/gu, "");
+    const beforeContact = parts.length > 1 && /^[\s|•·]*$/.test(first.slice(field.length));
+    const nameField = /^[\p{L}\p{M}.'’-]+(?: +[\p{L}\p{M}.'’-]+){1,3}$/u.test(field);
+    if ((beforeContact && nameField) || evidenceText(withoutInitials) === name) {
+      parts[0] = first.slice(field.length);
+    } else if (name.trim() && evidenceText(first).startsWith(name)) {
+      // Pasted drafts may put the name and body on a single line.
+      parts[0] = evidenceText(first).slice(name.length);
+    }
+  }
+  return parts.map(evidenceText).join("\n");
+}
+
+function assertTailorEvidence(input: TailorRequest, data: TailorResponse, skillText: string): void {
   validateZeroHallucination(input.resumeText, data);
   assertEmploymentEvidence(input.resumeText, data.resume.experience);
-  const source = evidenceText(input.resumeText);
-  const jd = evidenceText(input.jobDescription);
+  const source = skillEvidence(skillText, data.resume.header.fullName);
+  const jd = skillEvidence(input.jobDescription);
   const claims = [
     ...data.resume.skills.flatMap(group => group.items),
     ...data.resume.projects.flatMap(project => project.techStack),
@@ -665,10 +698,10 @@ export async function tailorResumeWithAi(
   const normalizedResume = input.resumeText.replace(/\r\n/g, "\n").trim();
   const normalizedJd = input.jobDescription.replace(/\r\n/g, "\n").trim();
   const email = sourceEmail(normalizedResume);
-  const links = sourceHeaderLinks(normalizedResume);
+  const { links, skillText } = sourceHeaderLinks(normalizedResume);
   // Recheck prior results too. Never trust a model or saved job for these fields.
   const verified = (data: TailorResponse): TailorResponse => {
-    assertTailorEvidence(input, data);
+    assertTailorEvidence(input, data, skillText);
     const header = { ...data.resume.header, email, ...links };
     return { ...data, resume: { ...data.resume, header } };
   };
