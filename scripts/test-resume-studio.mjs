@@ -94,6 +94,8 @@ const { outputFiles } = await build({
   }],
 });
 
+const replacementFailures = [];
+
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 try {
   for (const width of [1280, 375]) {
@@ -577,6 +579,42 @@ try {
     await page.evaluate(() => window.finishTailor());
     await page.getByRole("button", { name: "Generate ATS Resume" }).waitFor();
     await checkDraft(fictional);
+    // A file chosen while Tailor is waiting for a token supersedes that request.
+    // The earlier draft remains available when the new file cannot be loaded.
+    for (const replacement of ["valid", "unreadable", "wrong-format"]) {
+      await page.evaluate(() => {
+        const token = window.viewer.getIdToken;
+        delete window.releaseTailorToken;
+        delete window.releaseReplacement;
+        window.viewer.getIdToken = () => {
+          window.viewer.getIdToken = token;
+          return new Promise(resolve => { window.releaseTailorToken = () => resolve("fixture"); });
+        };
+        window.fetch = (url, opts) => url === "/api/resume/extract"
+          ? new Promise(resolve => { window.releaseReplacement = () => resolve(window.testFetch(url, opts)); })
+          : window.testFetch(url, opts);
+      });
+      const beforeSelection = await page.evaluate(() => window.posts.length);
+      await click("Generate ATS Resume");
+      await page.waitForFunction(() => !!window.releaseTailorToken);
+      const atsUpload = page.locator("section[aria-label='ATS CV Engine'] input[type=file]");
+      await atsUpload.setInputFiles(replacement === "wrong-format"
+        ? file("replacement.txt", "text/plain")
+        : file(replacement === "valid" ? "demo.pdf" : "scan.pdf", "application/pdf"));
+      if (replacement !== "wrong-format") await page.waitForFunction(() => !!window.releaseReplacement);
+      await page.evaluate(async () => {
+        window.releaseTailorToken();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      if (await page.evaluate(() => window.posts.length) !== beforeSelection) {
+        replacementFailures.push({ width, replacement });
+      }
+      if (replacement !== "wrong-format") await page.evaluate(() => window.releaseReplacement());
+      await page.getByRole("button", { name: "Generate ATS Resume" }).waitFor();
+      assert.equal(await resume.inputValue(), replacement === "valid" ? "Fictional replacement CV" : fictional);
+      assert.equal(await jd.inputValue(), "j".repeat(40));
+      await resume.fill(fictional);
+    }
     // A read started before tailoring must not restore a spent run or hide a pass.
     for (const hasPass of [false, true]) {
       await page.evaluate(entitled => {
@@ -815,6 +853,7 @@ try {
     await page.close();
     console.log("PASS studio draft lifecycle and input limits at", width);
   }
+  assert.deepEqual(replacementFailures, [], "A replaced draft must send no Tailor request");
 } finally {
   await browser.close();
 }

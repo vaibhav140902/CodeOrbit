@@ -159,6 +159,7 @@ export function AtsResumeWorkspace({ active = true }: { active?: boolean }) {
   const handleResumeFile = async (candidate: File | null) => {
     if (!candidate) return;
     // A replacement requires a new submission, even if text extraction fails.
+    draftRevision.current++;
     login.cancelResume();
     setSignInPrompt(null);
     cancelExtraction();
