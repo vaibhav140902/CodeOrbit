@@ -266,7 +266,7 @@ function Editor({ clear }: { clear: () => void }) {
                         </>}
                         {group === "projects" && <>
                           {item("name", "Project name", 120)}
-                          {item("stack", "Technologies, separated by commas", 418)}
+                          {item("stack", "Technologies, separated by commas", undefined)}
                           {item("repoUrl", "Project URL", undefined, false, "url")}
                         </>}
                         {group === "experience" && <>
@@ -277,7 +277,7 @@ function Editor({ clear }: { clear: () => void }) {
                           {item("startDate", "Start date", 32)}
                           {item("endDate", "End date", 32)}
                         </div>}
-                        {group !== "education" && item("bullets", "Highlights, one per line", 1925, true, "textarea")}
+                        {group !== "education" && item("bullets", "Highlights, one per line", undefined, true, "textarea")}
                         <button type="button" className="text-sm text-red-800 underline"
                           onClick={() => changeRows(group, rows[group].filter((_, i) => i !== index))}>
                           Remove {section.title.toLowerCase()} {index + 1}

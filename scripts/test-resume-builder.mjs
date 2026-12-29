@@ -279,6 +279,75 @@ try {
     await pasteSkills("Java, SQL");
     assert.equal(await page.getByRole("alert").count(), 0);
 
+    // Spaces and blank lines can make valid lists longer than their items.
+    const technologyInput = field("Technologies, separated by commas");
+    const projectHighlights = field("Highlights, one per line");
+    const technologies = Array.from("ABCDEFGHI", letter =>
+      ("Fictional library " + letter + " ").padEnd(40, "x"))
+      .concat("Building inclusive widgets in JavaScript");
+    const highlights = Array.from("ABCDEF", letter =>
+      "Fictional note ".repeat(20).padEnd(312, "x") + " End000" + letter);
+    assert.ok(technologies.every(item => item.length === 40));
+    assert.ok(highlights.every(item => item.length === 320));
+    const highlightPaste = highlights.join("\n\n");
+
+    const normalized = value => value.replace(/\s+/g, "");
+    async function verifyHighlights(input, group) {
+      await paste(input, highlightPaste);
+      await preview.getByText(highlights.at(-1), { exact: true }).waitFor();
+      const before = requests.length;
+      const text = normalized(await downloadText());
+      assert.equal(requests.length, before + 1);
+      assert.deepEqual(requests.at(-1).postDataJSON().resume[group][0].bullets, highlights);
+      for (const highlight of highlights) {
+        assert.ok(text.includes(normalized(highlight)), "PDF changed a valid highlight");
+      }
+    }
+
+    for (const extraSpaces of [0, 6, 9]) {
+      const value = technologies.map((item, index) =>
+        index === 0 ? item : (index <= extraSpaces ? ",  " : ", ") + item).join("");
+      assert.equal(value.length, 418 + extraSpaces);
+      await paste(technologyInput, value);
+      assert.ok((await preview.innerText()).includes(technologies.join(", ")));
+      const before = requests.length;
+      const text = normalized(await downloadText());
+      assert.equal(requests.length, before + 1);
+      assert.deepEqual(requests.at(-1).postDataJSON().resume.projects[0].techStack, technologies);
+      for (const technology of technologies) {
+        assert.ok(text.includes(normalized(technology)), "PDF changed a valid technology");
+      }
+    }
+    await verifyHighlights(projectHighlights, "projects");
+
+    async function rejectLists(input, invalidLists, message) {
+      for (const invalid of invalidLists) {
+        const before = requests.length;
+        await paste(input, invalid);
+        await submit();
+        await page.getByRole("alert").filter({ hasText: message }).waitFor();
+        assert.equal(await input.inputValue(), invalid);
+        assert.equal(requests.length, before, "Invalid list sent the draft");
+      }
+    }
+
+    await rejectLists(technologyInput, [technologies.concat("One more").join(", "), "x".repeat(41)], /1–10 technologies/);
+    await paste(technologyInput, "Java");
+    const invalidHighlights = [highlights.concat("One more").join("\n"), "x".repeat(321)];
+    await rejectLists(projectHighlights, invalidHighlights, /1–6 highlights/);
+    await paste(projectHighlights, "Edited fictional project highlight");
+
+    await click("Add experience");
+    const work = page.getByRole("group", { name: "Work experience 1" });
+    await work.getByLabel("Role").fill("Fictional trainee");
+    await work.getByLabel("Company").fill("Fictional Workshop");
+    await work.getByLabel("Start date").fill("Jun 2026");
+    await work.getByLabel("End date").fill("Jul 2026");
+    const workHighlights = work.getByLabel("Highlights, one per line");
+    await verifyHighlights(workHighlights, "experience");
+    await rejectLists(workHighlights, invalidHighlights, /1–6 highlights/);
+    await click("Remove work experience 1");
+
     // Simulate a response that stalls after its headers arrive.
     await page.clock.install();
     await page.evaluate(() => {
