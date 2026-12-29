@@ -35,8 +35,11 @@ function validClassicLink(value: string) {
   }
 }
 
-function classicFieldError(type: string, value: string): string {
+function classicFieldError(type: string, value: string, limit?: number): string {
   const trimmed = value.trim();
+  if (limit !== undefined && trimmed.length > limit) {
+    return `Use ${limit} characters or fewer.`;
+  }
   if (type === "email") {
     if (trimmed.length > CLASSIC_EMAIL_MAX_LENGTH) {
       return `Use an email address of ${CLASSIC_EMAIL_MAX_LENGTH} characters or fewer.`;
@@ -109,20 +112,24 @@ function Editor({ clear }: { clear: () => void }) {
   };
 
   function changeRows(group: Group, next: Fields[]) {
-    if (group === "projects" && next.length < rows.projects.length && invalidField.startsWith("classic-repoUrl-")) {
+    if (next.length < rows[group].length && invalidField.startsWith(`classic-${group}-`)) {
       setInvalidField("");
     }
     setRows(previous => ({ ...previous, [group]: next }));
     setError("");
   }
 
-  function field(name: string, label: string, maxLength: number | undefined, required = false,
+  function field(name: string, label: string, limit: number | undefined, required = false,
     type: "text" | "email" | "url" | "tel" | "textarea" = "text", group?: Group, index = 0) {
     const row = group ? rows[group][index] : details;
-    const fieldId = type === "url" || type === "email" || type === "tel" ? "classic-" + name + "-" + index : undefined;
-    const fieldError = fieldId === invalidField ? classicFieldError(type, row[name] ?? "") : "";
+    const fieldId = `classic-${group ?? "details"}-${name}-${index}`;
+    const fieldError = fieldId === invalidField ? classicFieldError(type, row[name] ?? "", limit) : "";
     const props = {
-      value: row[name] ?? "", maxLength, required, className: "v2-field mt-1.5",
+      // Preserve pasted text. ResumeData validates the trimmed value on export.
+      id: fieldId, value: row[name] ?? "", required, className: "v2-field mt-1.5",
+      "data-classic-limit": limit,
+      "aria-invalid": fieldError ? true : undefined,
+      "aria-describedby": fieldError ? "classic-field-error" : undefined,
       onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const next = { ...row, [name]: e.target.value };
         if (fieldId === invalidField) setInvalidField("");
@@ -135,10 +142,8 @@ function Editor({ clear }: { clear: () => void }) {
       <label className="block min-w-0 text-sm font-medium">
         {label}{required && <span aria-hidden="true"> *</span>}
         {type === "textarea" ? <textarea {...props} rows={4} /> : (
-          <input {...props} type={type} id={fieldId}
-            onInvalid={type === "url" ? e => revealLink(e.currentTarget) : undefined}
-            aria-invalid={fieldError ? true : undefined}
-            aria-describedby={fieldError ? "classic-field-error" : undefined} />
+          <input {...props} type={type}
+            onInvalid={type === "url" ? e => revealLink(e.currentTarget) : undefined} />
         )}
         {fieldError && (
           <span id="classic-field-error" role="alert" className="block text-sm text-red-800">{fieldError}</span>
@@ -151,11 +156,12 @@ function Editor({ clear }: { clear: () => void }) {
     event.preventDefault();
     if (pending.current) return;
     setError("");
-    for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>(
-      'input[type="email"], input[type="tel"], input[type="url"]',
+    for (const input of event.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      '[data-classic-limit], input[type="email"], input[type="tel"], input[type="url"]',
     )) {
-      if (!classicFieldError(input.type, input.value)) continue;
-      revealLink(input);
+      const limit = input.dataset.classicLimit;
+      if (!classicFieldError(input.type, input.value, limit === undefined ? undefined : Number(limit))) continue;
+      if (input instanceof HTMLInputElement) revealLink(input);
       setInvalidField(input.id);
       input.focus();
       return;

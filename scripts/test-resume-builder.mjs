@@ -237,6 +237,29 @@ try {
     }
     await field("Project URL").fill(project);
 
+    // A valid paste with surrounding whitespace must keep the last character.
+    const textFields = [
+      ["Full name", 100, resume => resume.header.fullName],
+      ["Summary", 340, resume => resume.summary],
+      ["Project name", 120, resume => resume.projects[0].name],
+    ];
+    for (const [label, limit, readValue] of textFields) {
+      const input = field(label);
+      const previousValue = await input.inputValue();
+      const corrected = "Fictional resume details ".repeat(limit).slice(0, limit - 7) + " Case9Z";
+      await paste(input, corrected + "X");
+      await assertLengthError(input, limit);
+      await paste(input, " " + corrected + " ");
+      assert.equal(await page.getByRole("alert").count(), 0);
+      assert.ok((await preview.innerText()).includes(corrected));
+      const before = requests.length;
+      const text = (await downloadText()).replace(/\s+/g, "");
+      assert.equal(requests.length, before + 1);
+      assert.equal(readValue(requests.at(-1).postDataJSON().resume), corrected);
+      assert.ok(text.includes(corrected.replace(/\s+/g, "")), label + " changed in the PDF");
+      await input.fill(previousValue);
+    }
+
     // A list of 12 valid skills must survive native input, preview, POST and PDF.
     const skillInput = field("Skills, separated by commas");
     const fullSkills = Array.from("ABCDEFGHIJKL", letter =>
