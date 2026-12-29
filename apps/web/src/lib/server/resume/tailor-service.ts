@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   V2Error,
   digest,
@@ -9,6 +10,8 @@ import {
 } from "@/lib/server/v2-store";
 import {
   ROLE_OPTIONS,
+  MAX_TAILOR_RESUME_CHARS,
+  MAX_TAILOR_JD_CHARS,
   TailorResponseSchema,
   type TailorRequest,
   type TailorResponse,
@@ -34,8 +37,7 @@ const UNLIMITED_TAILOR_PLANS = new Set([
 const PRO_TAILOR_PLANS = new Set(["ats-pro", "ATS_PRO", "roast-pro"]);
 
 // Non-production local dev fallback stores (disabled in NODE_ENV === "production").
-const devTailorCache = new Map<string, TailorResponse>();
-const devTailorRunsByUser = new Map<string, Set<string>>();
+const devTailorRunsByUser = new Map<string, Map<string, TailorResponse>>();
 
 export interface AtsEntitlementStatus {
   signedIn: boolean;
@@ -208,6 +210,493 @@ export function validateZeroHallucination(resumeText: string, data: TailorRespon
   }
 }
 
+// Compare whole terms so JavaScript cannot substantiate Java, or C++ substantiate C.
+function evidenceText(text: string): string {
+  const terms = text.normalize("NFKC").toLowerCase()
+    .match(/\.?[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*(?:\+\+|#)?/gu);
+  return " " + (terms ?? []).join(" ") + " ";
+}
+
+// Treat an employment header as one claim. Finding its parts independently
+// would let the model move dates or roles between unrelated positions.
+function employmentText(text: string): string {
+  return evidenceText(text).trim().replace(
+    /\b(january|february|march|april|june|july|august|sept|september|october|november|december)(?= \d{4}\b)/g,
+    month => month.slice(0, 3)
+  );
+}
+
+const projects = /^(?:[\p{L}]+ ){0,3}projects?(?: experience| work| portfolio| undertaken)?$/u;
+// Strip only heading qualifiers. A sentence like "Presented project details"
+// and a wrapped role like "Project Manager" must stay in the employment row.
+const projectPrefix = /^(?:(?:academic|student|capstone|personal|selected|key|technical|major|university|college|course|research|relevant|final|year|open source|community|list of|collection of|portfolio of|portfolio) ){1,3}/;
+const projectHeading = /^(?:projects\b|project(?: (?:experience|work|portfolio|undertaken|details?|reports?|highlights?|overviews?|summar(?:y|ies)|descriptions?|contributions?|showcases?|profiles?))?$)/;
+const isProjectHeading = (title: string) => projectHeading.test(title.replace(projectPrefix, ""));
+
+// A project can have the same role, title and dates as a job. Only consider
+// rows inside explicit employment sections, including on completed-job reads.
+function employmentRows(source: string): string[] {
+  const work = /^(?:(?:relevant |previous )?(?:work |professional |industry |internship |employment )?experience|(?:work|employment|career) history|employment|internships?)$/;
+  const other = /^(?:education|academic qualifications|coursework|skills|technical skills|certifications?|achievements?|awards?|volunteering|publications?|positions of responsibility|summary|interests|references)$/;
+  const endsWork = (text: string) => projects.test(text) || other.test(text) ||
+    /^(?:academic|volunteer|leadership|research) experience$/.test(text);
+  const rows: string[] = [];
+  let inWork = false;
+  let previousProjectHeading = false;
+  const lines = source.split(/[\r\n]+/);
+  const classicDates = /^\s*(?:[a-z]+ |(?:0?[1-9]|1[0-2])\/)?\d{4}\s+–\s+(?:(?:[a-z]+ |(?:0?[1-9]|1[0-2])\/)?\d{4}|present|current|now)\s*$/i;
+  // ClassicJobHeading wraps whole fields. Look ahead only for the employer,
+  // optional location and final dates. Keep evidence on its original lines.
+  function hasClassicRecord(index: number, fields: string[]): boolean {
+    const parts = fields.slice();
+    while (parts.length < 4 && !classicDates.test(parts.at(-1) ?? "")) {
+      const next = (lines[++index] ?? "").trim();
+      if (next.startsWith("|")) parts.push(...next.slice(1).split("|"));
+      else if (parts.length === 1 && next.length >= 119 && next.length <= 120) parts.push(next);
+      else return false;
+    }
+    return (parts.length === 3 || parts.length === 4) && classicDates.test(parts.at(-1) ?? "") &&
+      parts.slice(1, -1).every(part => Boolean(employmentText(part)));
+  }
+  for (const [index, raw] of lines.entries()) {
+    const line = employmentText(raw);
+    if (!line) continue;
+    // PDF extraction can split "Project Experience" across two lines.
+    const wrappedProject = previousProjectHeading && line === "experience";
+    previousProjectHeading = /\bprojects?$/.test(line) && projects.test(line.replace(/^\d+ /, ""));
+    if (wrappedProject) continue;
+    // A count or date on "Projects (2)" or "Academic Projects | 2020–2021"
+    // must still end the work section. Only simplify the section label, never
+    // the job evidence or the positive test that opens a work section.
+    const label = (/[|:]/.test(raw) ? employmentText(raw.split(/[|:]/, 1)[0] ?? "") : line)
+      .replace(/^\d+ /, "")
+      .replace(/ (?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) )?\d+\b.*$/, "");
+    // Inspect the first topic before annotations or conjunctions. A slash
+    // separates topics with or without spaces in extracted PDF text.
+    const title = raw.normalize("NFKC").split(/[(&[/]|\s(?:and|[-–—])\s/i, 1)[0] ?? "";
+    const topic = employmentText(title).replace(/^\d+ /, "");
+    // Use the normalized subject even for unfamiliar qualifiers. Case and
+    // bullet punctuation alone cannot distinguish a heading from an action.
+    const heading = employmentText(title.split(/[|:]/, 1)[0] ?? "").replace(/^\d+ /, "");
+    const subject = /^(?:\p{L}+ ){1,3}(projects?\b.*)$/u.exec(heading)?.[1];
+    const action = /^(?:led|built|managed|reviewed|delivered|developed|coordinated|created|shared|presented|supported|maintained|designed|oversaw|ran|owned|contributed to) /;
+    const projectProse = action.test(line) && !/[|:]/.test(raw) &&
+      (subject?.startsWith("projects") || / project (?:details|highlights)$/.test(line)) && !/\b\d{4}\b/.test(line);
+    // Classic marks achievements with a dash. A short action bullet is
+    // neither a section boundary nor evidence for a wrapped job title.
+    if (inWork && projectProse && / projects?$/.test(line) && /^\s*[-–—•*]\s+/u.test(raw)) {
+      rows.push("|");
+      continue;
+    }
+    const titledProjects = Boolean(subject && !projectProse && projectHeading.test(subject));
+    // The topic may stop at the dash between dates in a job. Check the
+    // full range only when it starts inside the topic, not in an annotation.
+    const datedRow = /\b\d{4}\b/.test(topic) &&
+      /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line);
+    // A dated annotation does not turn "Project Details" into a job.
+    const projectLabel = isProjectHeading(label) || titledProjects;
+    const qualifiedProject = (!datedRow && (isProjectHeading(topic) || projectLabel)) ||
+      (projectLabel && /\bproject \w+$/.test(label));
+    const fields = raw.split("|");
+    const next = (lines[index + 1] ?? "").trim();
+    const wrappedDates = next.startsWith("|") && classicDates.test(next.slice(1));
+    // A dated "role - Projects" or "role of Projects" record can use any
+    // job title. A section label alone cannot supply employment evidence.
+    const roleField = (fields[0] ?? "").trim();
+    const role = roleField.length <= 120 &&
+      /^(.+?)\s+(?:of|[-–—])\s+(?:\p{L}+\s+){0,2}projects?$/iu.exec(roleField)?.[1];
+    const classicRole = inWork && role && projects.test(label) && !isProjectHeading(label) &&
+      !endsWork(employmentText(role)) && hasClassicRecord(index, fields);
+    // ClassicJobHeading omits the leading "| " only for a 119–120
+    // character employer. Never let a company override a section label.
+    const bareCompany = fields.length === 1 && raw.trim().length >= 119 && raw.trim().length <= 120 &&
+      Boolean(rows.at(-1) && rows.at(-1) !== "|") && !/[|:]/.test(lines[index - 1] ?? "");
+    const classicCompany = inWork && wrappedDates && projects.test(line) &&
+      !isProjectHeading(line) && !isProjectHeading(label) && !isProjectHeading(topic) &&
+      (bareCompany || (fields.length === 2 && !endsWork(label) && !qualifiedProject));
+    if (work.test(line)) {
+      // Prevent a wrapped match from spanning distinct sections.
+      rows.push("|");
+      inWork = true;
+    } else if (!classicRole && !classicCompany && (endsWork(line) || endsWork(label) || qualifiedProject)) {
+      inWork = false;
+    } else if (inWork) {
+      rows.push(line);
+    }
+  }
+  return rows;
+}
+
+function assertEmploymentEvidence(source: string, jobs: TailorResponse["resume"]["experience"]): void {
+  if (!jobs.length) return;
+  const lines = employmentRows(source);
+  // Date-first and interleaved fields are safe to consider only within one
+  // row. A range on a separate line closes the preceding wrapped heading.
+  const inline = " " + lines.filter(line =>
+    (line.match(/\b(?:\d{4}|present|current|now)\b/g) ?? []).length <= 2
+  ).join(" | ") + " ";
+  const wrapped = " " + lines.map(line =>
+    /\b\d{4}\b.*\b(?:\d{4}|present|current|now)\b/.test(line) ? line + " |" : line
+  ).join(" ") + " ";
+
+  // Try at most four contiguous fields. Require wrapped ranges to end at the row boundary.
+  function matches(text: string, prefix: string, remaining: string[], suffix = ""): boolean {
+    if (!text.includes(prefix)) return false;
+    if (!remaining.length) return text.includes(prefix + suffix);
+    return remaining.some((field, index) =>
+      matches(text, prefix + field + " ", remaining.filter((_, i) => i !== index), suffix)
+    );
+  }
+
+  for (const job of jobs) {
+    const company = employmentText(job.company);
+    const role = employmentText(job.role);
+    const start = employmentText(job.startDate);
+    const end = employmentText(job.endDate);
+    const location = job.location ? employmentText(job.location) : "";
+    const dates = [start + " " + end, start + " to " + end];
+
+    const supported = company && role && start && end && (!job.location || location)
+      && dates.some(range => {
+        const extra = location ? [location] : [];
+        return [[role, company, ...extra], [role + " at " + company, ...extra]].some(fields =>
+          matches(inline, " ", [...fields, range]) || matches(wrapped, " ", fields, range + " |")
+        );
+      });
+    if (!supported) {
+      throw new V2Error("Could not verify a work experience entry. Put jobs under Experience or Internships and keep projects separate.", 422);
+    }
+  }
+}
+
+const contactEmail = z.email().max(120);
+const contactLink = z.url({ protocol: /^https?$/ });
+
+// Only promote an address from the opening contact block. A unique address
+// elsewhere may belong to a referee or a project, even on a cached request.
+function hasContactPrefix(prefix: string): boolean {
+  const lines = prefix.split(/[\r\n]/).map(line => line.trim());
+  const before = (lines.pop() ?? "").replace(/[<(\[]$/, "").trim();
+  const above = lines.filter(Boolean);
+  const section = /^(?:projects|(?:work )?experience|skills)\b/i;
+  const thirdParty = /\b(?:references?|referees?|mentor|supervisor|helpdesk|emergency contact|(?:en|in)quir(?:y|ies))\b|\bsupport(?:\s+e-?mail)?\s*[:|]?\s*$/i;
+  if (above.length > 2 || [...above, before].some(line => section.test(line) || thirdParty.test(line))) {
+    return false;
+  }
+  // An extra line between the name and email can introduce someone else's
+  // contact block. Accept a labelled email under a recognized title or portfolio.
+  const previous = above.at(-1) ?? "";
+  const labelled = /^e-?mail\s*:?$/i.test(before);
+  if (/https?:\/\//i.test(previous)) return labelled && contactLink.safeParse(previous).success;
+  if (above.length === 2) {
+    return labelled && /\b(?:engineer|developer|designer|analyst|scientist|manager|intern|student|graduate)$/i.test(previous);
+  }
+  if (/(?:^|[|,;•·])\s*(?:e-?mail\s*:?)?$/i.test(before)) return true;
+  // Flat text can start with a full name followed by an address. A lone
+  // word before it may mean PDF extraction joined the surname to the email.
+  return above.length === 0 && /^[\p{L}\p{M}.'’-]+(?:\s+[\p{L}\p{M}.'’-]+){1,3}$/u.test(before);
+}
+
+function emailCandidate(token: string): string {
+  return token.replace(/^(?:mailto|e-?mail):/i, "").replace(/\.$/, "");
+}
+
+function sourceEmail(text: string): string {
+  // Use whole tokens so an invalid or overlong address cannot yield a valid suffix.
+  let email: string | undefined;
+  const tokens = Array.from(text.matchAll(/[^\s|,;<>()[\]•·]+/gu));
+  for (const [index, match] of tokens.entries()) {
+    const token = match[0];
+    // Allow social handles and "Intern @ Company", but flag split addresses.
+    if (!token.includes("@") || /^@[\w-]+$/.test(token)) continue;
+    if (token === "@" && !tokens[index + 1]?.[0].includes(".")) continue;
+    if (/^@[\w-]+\/[\w.-]+$/.test(token) || (/^https?:\/\//i.test(token) && contactLink.safeParse(token).success)) continue;
+    // Classic can wrap a portfolio across lines. A /@handle path segment
+    // after a URL is not a mailbox. Never skip a standalone email this way.
+    const previous = tokens[index - 1];
+    if (previous && /^(?:[\w.-]+\/)*@[\w.-]+(?:\/[\w.-]+)+$/.test(token) && /^https?:\/\//i.test(previous[0]) &&
+        /^[ \t]*\r?\n[ \t]*$/.test(text.slice(previous.index + previous[0].length, match.index)) &&
+        contactLink.safeParse(previous[0] + token).success) continue;
+    const candidate = emailCandidate(token);
+    const consistent = email ? email === candidate : hasContactPrefix(text.slice(0, match.index));
+    if (!consistent || !contactEmail.safeParse(candidate).success) {
+      throw new V2Error("Place one complete email address on the first line if you have one. Remove unrelated addresses and join any split links.", 422);
+    }
+    email = candidate;
+  }
+  // ResumeData requires a nonempty header field even for anonymized drafts.
+  return email ?? "Email not provided";
+}
+
+type SocialLinks = { github?: string; linkedin?: string };
+
+// Accept personal profile paths only. A repository or company page does not
+// establish a personal account. Preserve the exact spelling from the draft.
+function readSocialProfile(field: string, links: SocialLinks | undefined, nextLine: string): boolean {
+  const label = /^(github|linkedin)(?: url)?\s*:\s*/i.exec(field);
+  const value = field.slice(label?.[0].length ?? 0);
+  const host = /^(?:https?:\/\/)?(?:(?:www\.)?github\.com|(?:www\.|[a-z]{2}\.)?linkedin\.com)(?=[/?#]|$)/i.exec(value);
+  if (!links) return !!host;
+  const clarify = () => new V2Error("Use one complete personal profile per site. Join split URLs on one line. Label each profile “GitHub:” or “LinkedIn:” and label any separate field below it.", 422);
+  if (!host) {
+    if (label && /^https?:\/\//i.test(value)) throw clarify();
+    return false;
+  }
+  const site = /github\.com$/i.test(host[0]) ? "github" : "linkedin";
+  const path = value.slice(host[0].length).split(/[?#]/, 1)[0];
+  const profile = site === "github" ? /^\/[a-z0-9-]+\/?$/i : /^\/in\/[\p{L}\p{N}_%-]+\/?$/iu;
+  // A full Classic line can be only the first chunk of a longer link.
+  if (!label && [...value].length === 96) throw clarify();
+  if (label && label[1].toLowerCase() !== site) throw clarify();
+  if (value.length > 200 || /[\s\\]/.test(value)) throw clarify();
+  if (!profile.test(path)) {
+    if (label) throw clarify();
+    return true;
+  }
+  // A PDF can wrap a handle at any width, even after a site label.
+  // Don't guess whether an isolated token belongs to the handle or a new field.
+  if (/^[\p{L}\p{N}_%-]+\/?$/u.test(nextLine) || /^[/?#&]\S+$/.test(nextLine)) throw clarify();
+  if (links[site] && links[site] !== value) throw clarify();
+  links[site] = value;
+  return true;
+}
+
+// A role can have a qualifier ("Project Mentor:"). A city like "Mentor, OH" is a location.
+function startsOtherContact(field: string): boolean {
+  const role = field.split(":", 1)[0].trim();
+  return /(?:^|\s)(?:references?|referees?|mentors?|supervisors?|emergency contact)$/i.test(role)
+    || /^(?:references?|referees?|mentors?|supervisors?|emergency contact)\s/i.test(role);
+}
+
+// Normalize list separators outside links only. Splitting a portfolio path
+// such as /map·go/intro would both shorten the link and invent a Go match.
+function normalizeListSeparators(text: string, header = false): string {
+  return text.replace(/https?:\/\/[^\s|<>]+|[•·]/gi, token => {
+    if (token.length === 1) return "|";
+    if (!header) return token;
+
+    // In compact headers a new contact can start without a space.
+    // Never append a separate mailbox or profile to the portfolio.
+    return token.replace(/[•·]([^•·]*)/g, (part, next: string) => {
+      // A standalone URL can wrap immediately after a separator. Keep it
+      // intact so the Classic continuation check sees the entire line.
+      if (!next) return token === text ? part : "|";
+      const otherContact = startsOtherContact(next);
+      if (otherContact && !next.includes(":")) {
+        throw new V2Error("Separate contact fields with | or encode the separator inside your URL.", 422);
+      }
+      const boundary = otherContact || next.endsWith(":") || /^https?:\/\//i.test(next)
+        || readSocialProfile(next, undefined, "") || contactEmail.safeParse(emailCandidate(next)).success;
+      return boundary ? "|" + next : part;
+    });
+  });
+}
+
+const CLASSIC_LINK_WIDTH = 96;
+
+// Classic also wraps project links after the contact block. Exclude their
+// remaining lines from skill checks without promoting them to profile links.
+function readBodyLinks(lines: string[], start: number, continuations: Set<number>) {
+  const body: string[] = [];
+  const projectUrl = /^(?:(?:project|repo(?:sitory)?|live)\s+(?:url|link)\s*:\s*)?(https?:\/\/\S+)$/i;
+  for (let i = start; i < lines.length; i++) {
+    // A label added after PDF extraction does not count toward the
+    // renderer's line width. Measure each URL chunk before joining it.
+    const match = projectUrl.exec(lines[i]);
+    if (!match) {
+      body.push(lines[i]);
+      continue;
+    }
+    let chunk = match[1];
+    let link = chunk;
+    while ([...chunk].length === CLASSIC_LINK_WIDTH) {
+      const next = lines[i + 1];
+      if (!next || /\s/.test(next) || projectUrl.test(next) || contactEmail.safeParse(next).success) break;
+      // A bare word may be a real skill or the end of a path.
+      link += next;
+      const ambiguous = !/[/?#]/.test(next) && [...next].length !== CLASSIC_LINK_WIDTH;
+      if (ambiguous || link.length > 200 || !contactLink.safeParse(link).success) {
+        throw new V2Error("Join split project links on one line before requesting feedback.", 422);
+      }
+      chunk = next;
+      i++;
+      continuations.add(i);
+    }
+    body.push(link);
+  }
+  return body;
+}
+
+// Only the opening contact block may supply profile links.
+function sourceHeaderLinks(text: string) {
+  const social: SocialLinks = {};
+  const continuations = new Set<number>();
+  let inApplicantBlock = true;
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const section = /^(?:(?:academic|selected|personal|work|professional|technical)\s+)?(?:projects?|education|skills|experience|summary|objective|references?|internships?|certifications?|achievements?)(?:$|\s*:|\s+\|)/i;
+  const label = /^portfolio(?: url)?\s*:\s*/i;
+  const clarify = () => new V2Error("Put one complete HTTP or HTTPS portfolio URL on a single line starting with “Portfolio:”. Join any split URL first.", 422);
+  let portfolio: string | undefined;
+  let i = 0;
+  for (; i < Math.min(8, lines.length); i++) {
+    const heading = employmentText(lines[i].split(/[|:]/, 1)[0] ?? "").replace(/ \d+$/, "");
+    if (section.test(lines[i]) || projects.test(heading) || isProjectHeading(heading)) break;
+    const fields = normalizeListSeparators(lines[i], true).split("|").map(field => field.trim());
+    const followingLine = lines[i + 1] ?? "";
+    const continuation = section.test(followingLine) || startsOtherContact(followingLine) ? "" : followingLine;
+    for (const [index, field] of fields.entries()) {
+      if (startsOtherContact(field)) inApplicantBlock = false;
+      const nextLine = index === fields.length - 1 ? continuation : "";
+      if (readSocialProfile(field, inApplicantBlock ? social : undefined, nextLine)) continue;
+      if (!label.test(field) && !/^https?:\/\//i.test(field)) continue;
+      let link = field.replace(label, "");
+
+      // Classic prints each link on its own line in chunks of 96 code points.
+      // A lone word like "Projects" after a full chunk may be a path
+      // suffix or a real heading. Require confirmation before reserving a run.
+      if (fields.length === 1 && !label.test(field)) {
+        while ([...lines[i]].length === CLASSIC_LINK_WIDTH) {
+          const next = lines[i + 1];
+          if (!next || /[\s:]/.test(next) || contactEmail.safeParse(next).success) break;
+          if (!/[/?#]/.test(next) || /[|•·]/.test(next)) throw clarify();
+          link += next;
+          i++;
+          continuations.add(i);
+        }
+      }
+      if (link.length > 200 || /[\s\\]/.test(link) || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(link)
+          || !contactLink.safeParse(link).success || (portfolio && portfolio !== link)) {
+        throw clarify();
+      }
+      portfolio = link;
+    }
+  }
+  const body = readBodyLinks(lines, i, continuations);
+  return {
+    body,
+    links: { portfolio, github: social.github, linkedin: social.linkedin },
+    // Exclude path fragments even when Classic wrapped them onto another line.
+    skillText: lines.filter((_, index) => !continuations.has(index)).join("\n"),
+  };
+}
+
+// A URL elsewhere in the CV (including a different project) cannot verify
+// this project's destination. Compare whole addresses, never URL prefixes.
+function assertProjectLinks(body: string[], entries: TailorResponse["resume"]["projects"]) {
+  for (const project of entries) {
+    const claimed = [project.repoUrl, project.liveUrl].filter((url): url is string => !!url);
+    if (!claimed.length) continue;
+
+    // Classic separates the stack with the last spaced bar. Earlier bars can
+    // belong to the title. Long titles get a separate technology row.
+    const stack = [project.techStack.join(", "), project.date].filter(Boolean).join(" ").replace(/\s+/g, " ");
+    const matches: string[][] = [];
+    for (let i = 0; i < body.length; i++) {
+      const line = body[i].replace(/\s+/g, " ");
+      const separator = line.lastIndexOf(" | ");
+      const separateStack = line === project.name && line.length > 48 && !/^https?:\/\//i.test(body[i + 1] ?? "");
+      const title = separator < 0 || separateStack ? line : line.slice(0, separator);
+      if (title !== project.name) continue;
+
+      // Count unlinked names too. Duplicate titles leave ownership ambiguous.
+      const links: string[] = [];
+      matches.push(links);
+      let next = i + 1;
+      let row = separateStack ? (body[next++] ?? "").replace(/\s+/g, " ")
+        : separator < 0 ? "" : line.slice(separator + 3);
+      // Only advance across a wrap if the complete stack and date agree.
+      while (row && stack.startsWith(row + " ") && body[next] && !/^https?:\/\//i.test(body[next])) {
+        row += " " + body[next++].replace(/\s+/g, " ");
+      }
+      if (next > i + 1 && row !== stack) continue;
+      while (links.length < 2 && /^https?:\/\/[^\s\\]+$/i.test(body[next] ?? "")) {
+        links.push(body[next++]);
+      }
+    }
+    if (matches.length !== 1 || entries.filter(entry => entry.name === project.name).length !== 1 || claimed.some(url =>
+      !matches[0].includes(url) || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(url) || !contactLink.safeParse(url).success
+    )) {
+      throw new V2Error("Could not verify a project link. Use distinct project titles and put each full HTTP or HTTPS URL on its own line below its project heading.", 422);
+    }
+  }
+}
+
+// A name, mailbox or link is not evidence of a skill. Keep a boundary
+// where a contact was removed so phrases can't match across it.
+function skillEvidence(text: string, fullName?: string): string {
+  const bareLink = /^(?:[\w-]+:)?[\w-]+(?:\.[\w-]+)*\.(?!js\/)[a-z]{2,}[/?#]/i;
+  // Keep compact ASP.NET/C# lists intact. Commas separate skill names, but
+  // a slash can start a URL path, so only allow the known SQL suffix there.
+  const dotNetStack = /^asp\.net\/c#(?:\/sql)?(?:,[a-z]\w*(?:#|\+\+)?)*[.,;:!?]*$/i;
+  const parts = normalizeListSeparators(text.normalize("NFKC").trim())
+    .replace(/[^\s|<>]+/gu, token => {
+      // Keep any skill before a parenthesized link, but discard the entire
+      // link, including path segments inside parentheses or brackets.
+      for (const part of token.matchAll(/[^()[\]]+/g)) {
+        const value = part[0];
+        if (/@|https?:\/\/|^www\./i.test(value) || (bareLink.test(value) && !dotNetStack.test(value))) {
+          return token.slice(0, part.index) + "\0";
+        }
+      }
+      return token;
+    })
+    .split("\0");
+  if (fullName) {
+    // A generated header may omit the applicant's middle initial.
+    const first = parts[0].replace(/^(?:full\s+)?name\s*:\s*/i, "");
+    const field = first.split(/[\r\n|•·]/, 1)[0].trim();
+    const name = evidenceText(fullName);
+    const withoutInitials = field.replace(/(?<=\s)\p{L}\.?(?=\s)/gu, "");
+    const beforeContact = parts.length > 1 && /^[\s|•·]*$/.test(first.slice(field.length));
+    const nameField = /^[\p{L}\p{M}.'’-]+(?: +[\p{L}\p{M}.'’-]+){1,3}$/u.test(field);
+    if ((beforeContact && nameField) || evidenceText(withoutInitials) === name) {
+      parts[0] = first.slice(field.length);
+    } else if (name.trim() && evidenceText(first).startsWith(name)) {
+      // Pasted drafts may put the name and body on a single line.
+      parts[0] = evidenceText(first).slice(name.length);
+    }
+  }
+  return parts.map(evidenceText).join("\n");
+}
+
+function assertTailorEvidence(input: TailorRequest, data: TailorResponse, skillText: string): void {
+  validateZeroHallucination(input.resumeText, data);
+  assertEmploymentEvidence(input.resumeText, data.resume.experience);
+  const source = skillEvidence(skillText, data.resume.header.fullName);
+  const jd = skillEvidence(input.jobDescription);
+  const claims = [
+    ...data.resume.skills.flatMap(group => group.items),
+    ...data.resume.projects.flatMap(project => project.techStack),
+  ];
+  const unsupported = (claim: string) => {
+    const term = evidenceText(claim);
+    return !term.trim() || !source.includes(term);
+  };
+  const invalidMatch = data.matchedKeywords.some(word => unsupported(word) || !jd.includes(evidenceText(word)));
+  if (claims.some(unsupported) || invalidMatch) {
+    throw new V2Error("Could not verify a skill or keyword match against the submitted text.", 422);
+  }
+
+  // Keep gaps in feedback only. Also check common tools even if the model omitted a gap.
+  const prose = [
+    data.resume.summary ?? "",
+    ...data.resume.skills.map(group => group.category),
+    ...data.resume.projects.flatMap(project => [project.name, ...project.bullets]),
+    ...data.resume.experience.flatMap(job => [job.role, ...job.bullets]),
+    ...(data.resume.achievements ?? []),
+  ].map(evidenceText).join("\n");
+  const gaps = [
+    ...data.missingKeywords,
+    "Redis", "Kafka", "Docker", "Kubernetes", "PostgreSQL", "MongoDB", "AWS", "Terraform",
+  ];
+  for (const gap of gaps) {
+    const term = evidenceText(gap);
+    if (term.trim() && !source.includes(term) && prose.includes(term)) {
+      throw new V2Error("A skill missing from your submitted resume appeared in the generated text.", 422);
+    }
+  }
+}
+
 function stripMarkdownJsonFences(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
@@ -227,10 +716,12 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     `You are an uncompromising Indian tech ATS resume engineer tailoring a candidate's CV for a "${roleLabel}" opening.`,
     "HARD RULES (violating any rule invalidates the output):",
     "1. ZERO HALLUCINATION: NEVER invent metrics, percentages, latencies, revenue figures, user counts, employers, projects, degrees, or dates absent from RESUME_DATA.",
+    "1a. For experience, copy the role, company, location and both dates from one position under an explicit experience, employment or internship heading in RESUME_DATA. Preserve date precision. Never turn projects or education into jobs. Use experience: [] when there is no supported employment.",
+    "1b. Copy project names exactly. Only include a link from that same project. Join wrapped URL lines without adding spaces. Omit uncertain links.",
     "2. ACTION VERBS & ALIGNMENT: Strengthen bullet phrasing using crisp engineering action verbs and incorporate terminology from JOB_DESCRIPTION ONLY where truthful to RESUME_DATA.",
-    "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, dates formatted as 'Mon YYYY' (or 'Present'), skills grouped cleanly into 15–20 high-signal skills from RESUME_DATA (never dump 40+ unrelated keywords, and NEVER add missing JD skills to resume.skills).",
+    "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, copy skill items and project technologies verbatim from RESUME_DATA. No minimum skill count beyond the schema. Keep missing skills out of all resume fields.",
     "4. STANDARD ATS HEADINGS ONLY: Structured into header, optional summary, education, experience, projects, skills, and optional achievements. No photo, DOB, or full street address in header.",
-    "5. SCORING: Compute realistic atsScoreBefore (0..100) and atsScoreAfter (0..100, >= atsScoreBefore unless resume lacks basics), list matchedKeywords present in both resume and JD, missingKeywords present in JD but absent from resume, and up to 6 concise topFixes.",
+    "5. SCORING: Compute realistic atsScoreBefore (0..100) and atsScoreAfter (0..100, >= atsScoreBefore unless resume lacks basics), list matchedKeywords copied verbatim from both resume and JD, missingKeywords present in JD but absent from resume, and up to 6 concise topFixes.",
     "",
     "Return strictly valid JSON matching this schema:",
     "{",
@@ -250,8 +741,8 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     "  }",
     "}",
     "",
-    `JOB_DESCRIPTION_DATA: ${JSON.stringify(input.jobDescription.slice(0, 8000))}`,
-    `RESUME_DATA: ${JSON.stringify(input.resumeText.slice(0, 14000))}`,
+    `JOB_DESCRIPTION_DATA: ${JSON.stringify(input.jobDescription)}`,
+    `RESUME_DATA: ${JSON.stringify(input.resumeText)}`,
   ].join("\n");
 
   const response = await fetch(
@@ -310,7 +801,6 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     );
   }
 
-  validateZeroHallucination(input.resumeText, validated.data);
   return validated.data;
 }
 
@@ -318,8 +808,23 @@ export async function tailorResumeWithAi(
   uid: string,
   input: TailorRequest
 ): Promise<TailorResponse & { cached: boolean; entitlement: AtsEntitlementStatus }> {
+  if (input.resumeText.length > MAX_TAILOR_RESUME_CHARS) {
+    throw new V2Error("Resume text exceeds 14,000 characters. Shorten it before requesting feedback.", 400);
+  }
+  if (input.jobDescription.length > MAX_TAILOR_JD_CHARS) {
+    throw new V2Error("Job description exceeds 8,000 characters. Shorten it before requesting feedback.", 400);
+  }
   const normalizedResume = input.resumeText.replace(/\r\n/g, "\n").trim();
   const normalizedJd = input.jobDescription.replace(/\r\n/g, "\n").trim();
+  const email = sourceEmail(normalizedResume);
+  const { links, skillText, body } = sourceHeaderLinks(normalizedResume);
+  // Recheck prior results too. Never trust a model or saved job for these fields.
+  const verified = (data: TailorResponse): TailorResponse => {
+    assertTailorEvidence(input, data, skillText);
+    assertProjectLinks(body, data.resume.projects);
+    const header = { ...data.resume.header, email, ...links };
+    return { ...data, resume: { ...data.resume, header } };
+  };
   const cacheKey = digest(
     `ats-tailor-v1:${normalizedResume}\n--jd--\n${normalizedJd}\n--role--\n${input.targetRole}`
   );
@@ -332,23 +837,22 @@ export async function tailorResumeWithAi(
       throw new V2Error("Persistence backend is not configured.", 503);
     }
 
-    const cached = devTailorCache.get(cacheKey);
+    const runs = devTailorRunsByUser.get(uid) ?? new Map<string, TailorResponse>();
+    const cached = runs.get(cacheKey);
     if (cached) {
-      return { ...cached, cached: true, entitlement };
+      return { ...verified(cached), cached: true, entitlement };
     }
 
-    const usedSet = devTailorRunsByUser.get(uid) ?? new Set<string>();
-    if (!usedSet.has(cacheKey) && usedSet.size >= maxRuns) {
+    if (runs.size >= maxRuns) {
       throw new V2Error(
         "Free JD-tailored resume limit reached. Upgrade to ATS Pro Pack (₹99) or Placement Pro Pass (₹349) for extra tailored runs and PDF/DOCX exports.",
         402
       );
     }
 
-    const generated = await callGeminiAtsTailor(input);
-    devTailorCache.set(cacheKey, generated);
-    usedSet.add(cacheKey);
-    devTailorRunsByUser.set(uid, usedSet);
+    const generated = verified(await callGeminiAtsTailor(input));
+    runs.set(cacheKey, generated);
+    devTailorRunsByUser.set(uid, runs);
     const updatedStatus = await getAtsEntitlementStatus(uid);
     return { ...generated, cached: false, entitlement: updatedStatus };
   }
@@ -375,7 +879,7 @@ export async function tailorResumeWithAi(
   if (job.status === "complete") {
     const parsedCached = TailorResponseSchema.safeParse(job.result);
     if (parsedCached.success) {
-      return { ...parsedCached.data, cached: true, entitlement };
+      return { ...verified(parsedCached.data), cached: true, entitlement };
     }
   }
 
@@ -384,29 +888,8 @@ export async function tailorResumeWithAi(
   }
 
   try {
-    const sharedCache = await store<Array<{ payload: unknown }>>(
-      `v2_ai_cache?cache_key=eq.${eq(cacheKey)}&kind=eq.ats-tailor&limit=1`
-    ).catch(() => []);
-
-    const sharedParsed = sharedCache[0]?.payload
-      ? TailorResponseSchema.safeParse(sharedCache[0].payload)
-      : null;
-
-    if (sharedParsed?.success) {
-      await rpc("v2_finish_job", {
-        p_owner: owner,
-        p_id: job.id,
-        p_result: sharedParsed.data,
-        p_success: true,
-      });
-      return {
-        ...sharedParsed.data,
-        cached: true,
-        entitlement: await getAtsEntitlementStatus(uid),
-      };
-    }
-
-    const generated = await callGeminiAtsTailor(input);
+    // Only completed jobs for this owner may supply personalized feedback.
+    const generated = verified(await callGeminiAtsTailor(input));
 
     await rpc("v2_finish_job", {
       p_owner: owner,
@@ -414,12 +897,6 @@ export async function tailorResumeWithAi(
       p_result: generated,
       p_success: true,
     });
-
-    await store("v2_ai_cache?on_conflict=cache_key", {
-      method: "POST",
-      headers: { Prefer: "resolution=ignore-duplicates" },
-      body: JSON.stringify({ cache_key: cacheKey, kind: "ats-tailor", payload: generated }),
-    }).catch(() => null);
 
     return {
       ...generated,

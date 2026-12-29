@@ -137,13 +137,14 @@ export async function executeRoast(req: NextRequest, uid?: string) {
   await verifyTurnstile(req, String(form.get("token") || ""), uid);
 
   const locale = form.get("locale") === "hinglish" ? "hinglish" : "en";
-  const jdRaw = String(form.get("jd") || "").trim();
+  // Multipart encodes textarea line breaks as CRLF. Count and assess the UI text.
+  const jdRaw = String(form.get("jd") || "").replace(/\r\n?/g, "\n").trim();
   const hasJd = jdRaw.length >= 40;
   if (jdRaw && !hasJd) {
     throw new V2Error("Paste at least 40 characters for a Job Description match, or leave blank.", 400);
   }
-  if (jdRaw.length > 8000) {
-    throw new V2Error("Job description exceeds 8,000 character limit.", 400);
+  if (jdRaw.length > 6_000) {
+    throw new V2Error("Job description exceeds 6,000 characters. Shorten it before requesting feedback.", 400);
   }
 
   const refHandle = String(form.get("ref") || "").trim().toLowerCase();
@@ -168,14 +169,16 @@ export async function executeRoast(req: NextRequest, uid?: string) {
 
   const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({ data: bytes });
-  let extracted: { text: string; total: number };
+  let extracted: Awaited<ReturnType<typeof parser.getText>>;
   try {
-    extracted = await parser.getText();
+    extracted = await parser.getText({ pageJoiner: "" });
   } finally {
     await parser.destroy();
   }
 
-  if (extracted.total > 8 || extracted.text.length > 40000 || extracted.text.trim().length < 100) {
+  // Page labels and separators are parser output, not evidence supplied by the learner.
+  const contentLength = extracted.pages.reduce((sum, page) => sum + page.text.trim().length, 0);
+  if (extracted.total > 8 || extracted.text.length > 40000 || contentLength < 100) {
     throw new V2Error("Use a text-based PDF resume (1–8 pages, at least 100 characters).", 400);
   }
 
@@ -190,13 +193,30 @@ export async function executeRoast(req: NextRequest, uid?: string) {
     p_limit: limit,
   });
 
-  if (job.status === "complete") {
+  // Old JD jobs hashed the full normalized JD but assessed only its first 6,000
+  // characters. The key alone cannot tell whether a completed result was partial.
+  const refresh = hasJd && job.status === "complete" &&
+    (job.result as { jdInputVersion?: number } | null)?.jdInputVersion !== 1;
+  if (job.status === "complete" && !refresh) {
     return {
-      payload: { id: job.id, result: job.result as RoastResult, cached: true },
+      payload: { id: job.id, result: roastSchema.parse(job.result), cached: true },
       cookie: anon?.cookie,
     };
   }
-  if (!job.acquired) {
+  if (refresh) {
+    // Reclaim only this owner's existing, already-counted slot. A concurrent
+    // request must not replace a pending or newly refreshed assessment.
+    const filter = new URLSearchParams({
+      id: "eq." + job.id, owner: "eq." + owner, kind: "eq." + kind, cache_key: "eq." + key,
+      status: "eq.complete", "result->>jdInputVersion": "is.null", select: "id",
+    });
+    const claimed = await store<{ id: string }[]>("v2_jobs?" + filter, {
+      method: "PATCH", body: JSON.stringify({ status: "pending" }),
+    });
+    if (claimed.length !== 1 || claimed[0]?.id !== job.id) {
+      throw new V2Error("Assessment changed. Please retry shortly.", 409);
+    }
+  } else if (!job.acquired) {
     throw new V2Error("This resume is already being assessed. Please retry shortly.", 409);
   }
 
@@ -207,7 +227,7 @@ export async function executeRoast(req: NextRequest, uid?: string) {
         : "Write verdict and fixes in sharp, direct Indian software-engineering hiring language.";
 
     const jdPrompt = hasJd
-      ? `Also compare the resume against this JD and populate jdMatch: { matchedSignals: string[], missingSignals: string[], tailoredTip: string }. JD_DATA: ${JSON.stringify(jdRaw.slice(0, 6000))}`
+      ? `Also compare the resume against this JD and populate jdMatch: { matchedSignals: string[], missingSignals: string[], tailoredTip: string }. JD_DATA: ${JSON.stringify(jdRaw)}`
       : "Omit jdMatch.";
 
     const rawResult = await modelJson(
@@ -220,11 +240,11 @@ export async function executeRoast(req: NextRequest, uid?: string) {
     await rpc("v2_finish_job", {
       p_owner: owner,
       p_id: job.id,
-      p_result: result,
+      p_result: hasJd ? { ...result, jdInputVersion: 1 } : result,
       p_success: true,
     });
 
-    if (uid && /^[a-z0-9-]{3,30}$/.test(refHandle)) {
+    if (!refresh && uid && /^[a-z0-9-]{3,30}$/.test(refHandle)) {
       void rpc("v2_claim_referral", { p_callee: uid, p_ref_handle: refHandle }).catch(() => null);
     }
 
@@ -236,8 +256,10 @@ export async function executeRoast(req: NextRequest, uid?: string) {
     await rpc("v2_finish_job", {
       p_owner: owner,
       p_id: job.id,
-      p_result: null,
-      p_success: false,
+      // Restore the original counted slot on refresh failure. Its missing
+      // version forces a retry instead of serving the partial result.
+      p_result: refresh ? job.result : null,
+      p_success: refresh,
     }).catch(() => null);
     throw err;
   }
