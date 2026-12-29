@@ -460,6 +460,61 @@ for (const [field, invent] of [
   });
 }
 
+for (const includeLink of [false, true]) {
+  test("a labelled project URL cannot verify a skill when the model " + (includeLink ? "copies" : "omits") + " it", async () => {
+    for (const link of [projectLink, projectLink.slice(0, 96).padEnd(192, "a") + "go/intro"]) {
+      const draft = projectInput(link);
+      draft.resumeText = draft.resumeText.replace("https://", "Project URL: https://");
+      const copy = result => {
+        const project = result.resume.projects[0];
+        project.name = "Transit Atlas";
+        project.techStack = ["JavaScript"];
+        if (includeLink) project.repoUrl = link;
+      };
+      const claim = result => {
+        copy(result);
+        result.matchedKeywords.push("Go");
+      };
+      const stale = sampleResult();
+      claim(stale);
+      const saved = fixture(true, false, undefined, stale);
+      await assert.rejects(saved("mira", draft), { status: 422, message: /skill or keyword/ });
+      assert.equal(saved.stats().calls, 0);
+      for (const persistent of [true, false]) {
+        const tailor = fixture(persistent, false, claim, undefined, copy);
+        await assert.rejects(tailor("mira", draft), { status: 422, message: /skill or keyword/ });
+        assert.equal(tailor.stats().saved.length, 0);
+        const retry = await tailor("mira", draft);
+        assert.equal(retry.resume.header.portfolio, undefined);
+        assert.equal(retry.resume.projects[0].repoUrl, includeLink ? link : undefined);
+        assert.equal((await tailor("mira", draft)).cached, true);
+      }
+    }
+  });
+}
+
+test("keep genuine Go and both labelled links with the correct project", async () => {
+  const draft = projectInput(projectLink);
+  const liveUrl = "https://example.invalid/map";
+  draft.resumeText = draft.resumeText.replace("Transit Atlas | JavaScript",
+    "Transit Atlas | JavaScript\n- Built a map.\nTransit Atlas | Admin | JavaScript")
+    .replace("https://", "Project URL: https://")
+    .replace("- Mapped", "Live URL:" + liveUrl + "\n- Mapped") + ", Go";
+  const assign = wrong => result => {
+    const atlas = { name: "Transit Atlas", techStack: ["JavaScript"], bullets: ["Built a map."] };
+    const admin = { ...atlas, name: "Transit Atlas | Admin", bullets: ["Mapped fictional routes."] };
+    Object.assign(wrong ? atlas : admin, { repoUrl: projectLink, liveUrl });
+    result.resume.projects = [atlas, admin];
+    result.matchedKeywords.push("Go");
+  };
+  const tailor = fixture(false, false, assign(true), undefined, assign(false));
+  await assert.rejects(tailor("mira", draft), { status: 422, message: /project link/i });
+  const retry = await tailor("mira", draft);
+  assert.equal(retry.resume.projects[1].repoUrl, projectLink);
+  assert.equal(retry.resume.projects[1].liveUrl, liveUrl);
+  assert.ok(retry.matchedKeywords.includes("Go"));
+});
+
 for (const field of ["repoUrl", "liveUrl"]) {
   for (const [change, source, wrong] of [
     ["truncated", projectLink, projectLink.slice(0, 96)],
@@ -498,6 +553,58 @@ for (const field of ["repoUrl", "liveUrl"]) {
     });
   }
 }
+
+for (const field of ["repoUrl", "liveUrl"]) {
+  test("keep " + field + " with the full Classic title including a spaced bar", async () => {
+    const link = "https://project.example.invalid/admin";
+    const draft = projectInput(link);
+    draft.resumeText = draft.resumeText.replace("Transit Atlas | JavaScript",
+      "Transit Atlas | JavaScript\n- Mapped routes.\nTransit Atlas | Admin | JavaScript");
+    const assign = wrong => result => {
+      const atlas = { name: "Transit Atlas", techStack: ["JavaScript"], bullets: ["Mapped routes."] };
+      const admin = { ...atlas, name: "Transit Atlas | Admin", bullets: ["Reviewed routes."] };
+      (wrong ? atlas : admin)[field] = link;
+      result.resume.projects = [atlas, admin];
+    };
+    const stale = sampleResult();
+    assign(true)(stale);
+    const saved = fixture(true, false, undefined, stale);
+    await assert.rejects(saved("mira", draft), { status: 422, message: /project link/i });
+    assert.equal(saved.stats().calls, 0);
+    for (const persistent of [true, false]) {
+      const tailor = fixture(persistent, false, assign(true), undefined, assign(false));
+      await assert.rejects(tailor("mira", draft), { status: 422, message: /project link/i });
+      assert.equal(tailor.stats().saved.length, 0);
+      const retry = await tailor("mira", draft);
+      assert.equal(retry.resume.projects[0][field], undefined);
+      assert.equal(retry.resume.projects[1][field], link);
+      assert.equal((await tailor("mira", draft)).cached, true);
+    }
+    const repeatName = result => {
+      assign(false)(result);
+      result.resume.projects[0].name = result.resume.projects[1].name;
+    };
+    await assert.rejects(fixture(false, false, repeatName)("mira", draft), { status: 422 });
+    const duplicate = { ...draft, resumeText: draft.resumeText.replace(" | Admin", "") };
+    await assert.rejects(fixture(false, false, assign(true))("mira", duplicate), { status: 422 });
+  });
+}
+
+test("verify a wrapped technology row only up to the end of its own project heading", async () => {
+  const techStack = ["JavaScript", "TypeScript", "PostgreSQL", "React Native", "React Testing Library",
+    "Spring Boot", "TensorFlow", "React Router", "Node.js", "Python"];
+  for (const name of ["Transit Atlas", "Transit Atlas | Admin portal for fictional campus transport services"]) {
+    const draft = projectInput(projectLink);
+    const suffix = techStack.join(", ").replace("React Router", "React\nRouter") + "\tMay 2026";
+    draft.resumeText = draft.resumeText.replace("Transit Atlas | JavaScript",
+      name + (name.length > 48 ? "\n" : " | ") + suffix);
+    const copy = result => Object.assign(result.resume.projects[0], { name, techStack, date: "May 2026", repoUrl: projectLink });
+    const tailor = fixture(false, false, copy);
+    assert.equal((await tailor("mira", draft)).resume.projects[0].repoUrl, projectLink);
+    const moved = { ...draft, resumeText: draft.resumeText.replace("May 2026", "May 2026\nLibrary | Java") };
+    await assert.rejects(fixture(false, false, copy)("mira", moved), { status: 422, message: /project link/i });
+  }
+});
 
 test("retain both links after a long Classic title and reject a header-only link", async () => {
   const name = "Transit Atlas for fictional campus transport services";

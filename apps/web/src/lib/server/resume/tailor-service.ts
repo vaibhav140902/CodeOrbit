@@ -498,21 +498,27 @@ const CLASSIC_LINK_WIDTH = 96;
 // remaining lines from skill checks without promoting them to profile links.
 function readBodyLinks(lines: string[], start: number, continuations: Set<number>) {
   const body: string[] = [];
+  const projectUrl = /^(?:(?:project|repo(?:sitory)?|live)\s+(?:url|link)\s*:\s*)?(https?:\/\/\S+)$/i;
   for (let i = start; i < lines.length; i++) {
-    let link = lines[i];
-    if (!/^https?:\/\/\S+$/i.test(link)) {
-      body.push(link);
+    // A label added after PDF extraction does not count toward the
+    // renderer's line width. Measure each URL chunk before joining it.
+    const match = projectUrl.exec(lines[i]);
+    if (!match) {
+      body.push(lines[i]);
       continue;
     }
-    while ([...lines[i]].length === CLASSIC_LINK_WIDTH) {
+    let chunk = match[1];
+    let link = chunk;
+    while ([...chunk].length === CLASSIC_LINK_WIDTH) {
       const next = lines[i + 1];
-      if (!next || /\s/.test(next) || /^https?:\/\//i.test(next) || contactEmail.safeParse(next).success) break;
+      if (!next || /\s/.test(next) || projectUrl.test(next) || contactEmail.safeParse(next).success) break;
       // A bare word may be a real skill or the end of a path.
       link += next;
       const ambiguous = !/[/?#]/.test(next) && [...next].length !== CLASSIC_LINK_WIDTH;
       if (ambiguous || link.length > 200 || !contactLink.safeParse(link).success) {
         throw new V2Error("Join split project links on one line before requesting feedback.", 422);
       }
+      chunk = next;
       i++;
       continuations.add(i);
     }
@@ -581,26 +587,36 @@ function assertProjectLinks(body: string[], entries: TailorResponse["resume"]["p
     const claimed = [project.repoUrl, project.liveUrl].filter((url): url is string => !!url);
     if (!claimed.length) continue;
 
+    // Classic separates the stack with the last spaced bar. Earlier bars can
+    // belong to the title. Long titles get a separate technology row.
+    const stack = [project.techStack.join(", "), project.date].filter(Boolean).join(" ").replace(/\s+/g, " ");
     const matches: string[][] = [];
     for (let i = 0; i < body.length; i++) {
-      const title = body[i].split(/\s+\|\s+/, 1)[0];
+      const line = body[i].replace(/\s+/g, " ");
+      const separator = line.lastIndexOf(" | ");
+      const separateStack = line === project.name && line.length > 48 && !/^https?:\/\//i.test(body[i + 1] ?? "");
+      const title = separator < 0 || separateStack ? line : line.slice(0, separator);
       if (title !== project.name) continue;
-      let next = i + 1;
-      // Classic puts the technology row below titles longer than 48 characters.
-      if (body[i] === title && title.length > 48 &&
-          body[next] === [project.techStack.join(", "), project.date].filter(Boolean).join(" ")) {
-        next++;
-      }
+
+      // Count unlinked names too. Duplicate titles leave ownership ambiguous.
       const links: string[] = [];
+      matches.push(links);
+      let next = i + 1;
+      let row = separateStack ? (body[next++] ?? "").replace(/\s+/g, " ")
+        : separator < 0 ? "" : line.slice(separator + 3);
+      // Only advance across a wrap if the complete stack and date agree.
+      while (row && stack.startsWith(row + " ") && body[next] && !/^https?:\/\//i.test(body[next])) {
+        row += " " + body[next++].replace(/\s+/g, " ");
+      }
+      if (next > i + 1 && row !== stack) continue;
       while (links.length < 2 && /^https?:\/\/[^\s\\]+$/i.test(body[next] ?? "")) {
         links.push(body[next++]);
       }
-      if (links.length) matches.push(links);
     }
-    if (matches.length !== 1 || claimed.some(url =>
+    if (matches.length !== 1 || entries.filter(entry => entry.name === project.name).length !== 1 || claimed.some(url =>
       !matches[0].includes(url) || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(url) || !contactLink.safeParse(url).success
     )) {
-      throw new V2Error("Could not verify a project link. Put each full HTTP or HTTPS URL on its own line immediately below the project title.", 422);
+      throw new V2Error("Could not verify a project link. Use distinct project titles and put each full HTTP or HTTPS URL on its own line below its project heading.", 422);
     }
   }
 }
