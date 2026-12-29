@@ -1,6 +1,7 @@
 // Start the local web app first, then run node scripts/test-classic-pdf.mjs [port].
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { PDFParse } from "pdf-parse";
 
 const port = Number(process.argv[2] ?? 3001);
@@ -202,3 +203,39 @@ for (const role of [title, title + "s", "W".repeat(120)]) {
     "Classic isolated the employer for a " + role.length + "-character role");
 }
 console.log("PASS Classic employment boundaries across long titles");
+
+// C-29-summary-overlap: extraction alone also succeeds when the next
+// section is printed on top of the last lines of the summary.
+const school = { institution: "Demo College", degree: "BTech", startDate: "2022", endDate: "2026" };
+const routeProject = { name: "Route Map", techStack: ["SQL"], bullets: ["Mapped bus stops."] };
+for (const [summary, fields, heading, entry] of [
+  ["Mapped bus routes.\\nTested SQL queries.\\nFinal review.", {}, "TECHNICAL SKILLS", "Languages"],
+  ["Mapped bus routes. ".repeat(17) + "Bus Final review.", { education: [school] }, "EDUCATION", school.institution],
+  ["Final review.", { projects: [routeProject] }, "PROJECTS", routeProject.name],
+]) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, resume: { ...resume, ...fields, summary } }),
+  });
+  assert.equal(response.status, 200);
+  const task = getDocument({ data: new Uint8Array(await response.arrayBuffer()), useSystemFonts: true });
+  try {
+    const page = await (await task.promise).getPage(1);
+    const { items } = await page.getTextContent();
+    const find = text => {
+      const item = items.find(item => item.str?.includes(text));
+      assert.ok(item, "Missing PDF text " + text);
+      return item;
+    };
+    const last = find("Final review.");
+    const title = find(heading);
+    const firstEntry = find(entry);
+    // PDF baselines increase upwards. Allow space for descenders and the rule.
+    assert.ok(last.transform[5] - title.transform[5] >= title.height + 2, heading + " overlaps summary");
+    assert.ok(title.transform[5] - firstEntry.transform[5] >= firstEntry.height + 2, heading + " overlaps first entry");
+  } finally {
+    await task.destroy();
+  }
+}
+console.log("PASS Classic summary spacing before skills, education and projects");

@@ -6,6 +6,8 @@ function createStyles(template: TemplateId) {
   const isEditorial = template === "editorial";
   const isBoxed = template === "boxed";
 
+  const bodyText = { fontSize: 9, lineHeight: 1.34, color: "#18181B" };
+
   return StyleSheet.create({
     page: {
       paddingTop: 34,
@@ -100,12 +102,9 @@ function createStyles(template: TemplateId) {
       fontSize: 9,
       color: "#3F3F46",
     },
-    bulletText: {
-      flex: 1,
-      fontSize: 9,
-      lineHeight: 1.34,
-      color: "#18181B",
-    },
+    // A summary needs its natural height in a column. Only bullets share a row.
+    summaryText: bodyText,
+    bulletText: { ...bodyText, flex: 1 },
     skillRow: {
       marginBottom: 2,
       fontSize: 9,
@@ -194,7 +193,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
         {resume.summary ? (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Summary</Text>
-            <Text style={styles.bulletText}>{resume.summary}</Text>
+            <Text style={template === "classic" ? styles.summaryText : styles.bulletText}>{resume.summary}</Text>
           </View>
         ) : null}
 
