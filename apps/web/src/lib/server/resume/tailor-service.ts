@@ -397,6 +397,10 @@ function hasContactPrefix(prefix: string): boolean {
   return above.length === 0 && /^[\p{L}\p{M}.'’-]+(?:\s+[\p{L}\p{M}.'’-]+){1,3}$/u.test(before);
 }
 
+function emailCandidate(token: string): string {
+  return token.replace(/^(?:mailto|e-?mail):/i, "").replace(/\.$/, "");
+}
+
 function sourceEmail(text: string): string {
   // Use whole tokens so an invalid or overlong address cannot yield a valid suffix.
   let email: string | undefined;
@@ -413,7 +417,7 @@ function sourceEmail(text: string): string {
     if (previous && /^(?:[\w.-]+\/)*@[\w.-]+(?:\/[\w.-]+)+$/.test(token) && /^https?:\/\//i.test(previous[0]) &&
         /^[ \t]*\r?\n[ \t]*$/.test(text.slice(previous.index + previous[0].length, match.index)) &&
         contactLink.safeParse(previous[0] + token).success) continue;
-    const candidate = token.replace(/^(?:mailto|e-?mail):/i, "").replace(/\.$/, "");
+    const candidate = emailCandidate(token);
     const consistent = email ? email === candidate : hasContactPrefix(text.slice(0, match.index));
     if (!consistent || !contactEmail.safeParse(candidate).success) {
       throw new V2Error("Place one complete email address on the first line if you have one. Remove unrelated addresses and join any split links.", 422);
@@ -474,8 +478,15 @@ function normalizeListSeparators(text: string, header = false): string {
     // In compact headers a new contact can start without a space.
     // Never append a separate mailbox or profile to the portfolio.
     return token.replace(/[•·]([^•·]*)/g, (part, next: string) => {
-      const boundary = !next || next.endsWith(":") || /^https?:\/\//i.test(next)
-        || readSocialProfile(next, undefined, "") || contactEmail.safeParse(next).success;
+      // A standalone URL can wrap immediately after a separator. Keep it
+      // intact so the Classic continuation check sees the entire line.
+      if (!next) return token === text ? part : "|";
+      const otherContact = startsOtherContact(next);
+      if (otherContact && !next.includes(":")) {
+        throw new V2Error("Separate contact fields with | or encode the separator inside your URL.", 422);
+      }
+      const boundary = otherContact || next.endsWith(":") || /^https?:\/\//i.test(next)
+        || readSocialProfile(next, undefined, "") || contactEmail.safeParse(emailCandidate(next)).success;
       return boundary ? "|" + next : part;
     });
   });

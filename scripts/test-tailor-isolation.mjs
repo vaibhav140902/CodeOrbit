@@ -532,6 +532,50 @@ for (const separator of ["·", "•"]) {
     }
   });
 
+  for (const label of ["Mentor:Demo", "Supervisor:Demo", "Email:" + email, "mailto:" + email]) {
+    test("separate compact label " + label + " after " + separator + " from a portfolio", async () => {
+      const other = /^(Mentor|Supervisor):/.test(label);
+      const contact = url + separator + label + (other ? " | " + github : "");
+      const draft = portfolioDraft(contact);
+      if (!other) draft.resumeText = draft.resumeText.replace(email + "\n", "");
+      const stale = sampleResult();
+      stale.resume.header.github = github;
+      for (const tailor of [fixture(false), fixture(true), fixture(true, false, undefined, stale)]) {
+        const { resume } = await tailor("mira", draft);
+        assert.equal(resume.header.portfolio, url);
+        assert.equal(resume.header.github, undefined);
+        assert.equal(resume.header.email, email);
+      }
+    });
+  }
+
+  test("clarify an ambiguous contact after a portfolio separator " + separator + " before lookup", async () => {
+    const ambiguous = portfolioDraft(url + separator + "mentor");
+    for (const tailor of [fixture(false), fixture(true), fixture(true, false, undefined, sampleResult())]) {
+      await assert.rejects(tailor("mira", ambiguous), { status: 422, message: /contact/i });
+      assert.equal(tailor.stats().reservations, 0);
+      assert.equal(tailor.stats().calls, 0);
+      const corrected = url + encodeURIComponent(separator) + "mentor";
+      const result = await tailor("mira", portfolioDraft(corrected));
+      assert.equal(result.resume.header.portfolio, corrected);
+    }
+  });
+
+  test("keep a Classic separator at column 96 inside the link " + separator, async () => {
+    const firstLine = prefix.slice(0, 95) + separator;
+    const draft = portfolioDraft(firstLine + "\nsql/intro");
+    const unsupported = { ...draft, resumeText: draft.resumeText.replace(" and SQL", "") };
+    for (const tailor of [fixture(false), fixture(true), fixture(true, false, undefined, sampleResult())]) {
+      await assert.rejects(tailor("mira", unsupported), { status: 422, message: /skill or keyword/ });
+      assert.equal(tailor.stats().saved.length, 0);
+      const result = await tailor("mira", draft);
+      assert.equal(result.resume.header.portfolio, firstLine + "sql/intro");
+      const repeat = await tailor("mira", draft);
+      assert.equal(repeat.cached, true);
+      assert.equal(repeat.resume.header.portfolio, firstLine + "sql/intro");
+    }
+  });
+
   for (const field of ["resumeText", "jobDescription"]) {
     test("exclude SQL after an inline separator " + separator + " inside a URL in " + field, async () => {
       const draft = { ...input, [field]: input[field].replace("SQL", url) };
