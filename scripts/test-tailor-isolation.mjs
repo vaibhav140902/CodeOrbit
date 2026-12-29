@@ -415,6 +415,71 @@ test("keep a complete 96-character portfolio before a multiword heading and a wr
   }
 });
 
+const projectLink = "https://portfolio.example.invalid/university/computer-science/undergraduate/2026/bus-routes/django/intro";
+const projectInput = link => ({
+  ...input,
+  resumeText: [
+    "Mira Demo", email, "Summary", input.resumeText, "Projects", "Transit Atlas | JavaScript",
+    ...link.match(/.{1,96}/gu), "- Mapped fictional routes.", "Skills: Java and SQL",
+  ].join("\n"),
+  jobDescription: input.jobDescription + " Go developer.",
+});
+
+for (const [field, invent] of [
+  ["skill", result => result.resume.skills[0].items.push("Go")],
+  ["technology", result => result.resume.projects[0].techStack.push("Go")],
+  ["match", result => result.matchedKeywords.push("Go")],
+]) {
+  test("a wrapped Classic project link cannot verify a Go " + field, async () => {
+    for (const link of [
+      projectLink,
+      projectLink.slice(0, 95) + "·go/intro",
+      projectLink.slice(0, 95) + "•go/intro",
+      projectLink.slice(0, 96).padEnd(192, "a") + "go/intro",
+    ]) {
+      const draft = projectInput(link);
+      const grounded = result => { result.resume.projects[0].repoUrl = link; };
+      const stale = sampleResult();
+      invent(stale);
+      const saved = fixture(true, false, grounded, stale);
+      await assert.rejects(saved("mira", draft), { status: 422, message: /skill or keyword/ });
+      assert.equal(saved.stats().calls, 0);
+      for (const persistent of [false, true]) {
+        const tailor = fixture(persistent, false, invent, undefined, grounded);
+        await assert.rejects(tailor("mira", draft), { status: 422, message: /skill or keyword/ });
+        assert.equal(tailor.stats().saved.length, 0);
+        const retry = await tailor("mira", draft);
+        assert.equal(retry.resume.header.portfolio, undefined);
+        assert.equal(retry.resume.projects[0].repoUrl, link);
+        assert.equal((await tailor("mira", draft)).cached, true);
+        const real = { ...draft, resumeText: draft.resumeText + ", Go" };
+        assert.equal((await fixture(persistent, false, invent)("mira", real)).cached, false);
+      }
+    }
+  });
+}
+
+test("a full-width project link leaves the following bullet and separate links intact", async () => {
+  const link = projectLink.slice(0, 96);
+  const draft = projectInput(link);
+  const withGo = draft.resumeText.replace("- Mapped", link + "\n- Used Go. Mapped");
+  const tailor = fixture(true, false, result => result.matchedKeywords.push("Go"));
+  const result = await tailor("mira", { ...draft, resumeText: withGo });
+  assert.equal(result.resume.header.portfolio, undefined);
+  assert.ok(result.matchedKeywords.includes("Go"));
+});
+
+test("clarify an ambiguous project link before spending a run", async () => {
+  const link = projectLink.slice(0, 96) + "go";
+  const draft = projectInput(link);
+  const tailor = fixture(true);
+  await assert.rejects(tailor("mira", draft), { status: 422, message: /link/i });
+  assert.equal(tailor.stats().calls, 0);
+  assert.equal(tailor.stats().reservations, 0);
+  const joined = draft.resumeText.replace("djan\ngo", "django");
+  assert.equal((await tailor("mira", { ...draft, resumeText: joined })).cached, false);
+});
+
 test("omit model-only portfolio links, including links copied from a project or JD", async () => {
   for (const url of [profile, "https://portfolio.example.invalid/@other"]) {
     const tailor = fixture(false, false, result => { result.resume.header.portfolio = url; });

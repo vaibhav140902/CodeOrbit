@@ -492,7 +492,30 @@ function normalizeListSeparators(text: string, header = false): string {
   });
 }
 
-// Read only the opening contact block, excluding projects and the JD.
+const CLASSIC_LINK_WIDTH = 96;
+
+// Classic also wraps project links after the contact block. Exclude their
+// remaining lines from skill checks without promoting them to profile links.
+function excludeBodyLinkContinuations(lines: string[], start: number, continuations: Set<number>) {
+  for (let i = start; i < lines.length; i++) {
+    if (!/^https?:\/\/\S+$/i.test(lines[i])) continue;
+    let link = lines[i];
+    while ([...lines[i]].length === CLASSIC_LINK_WIDTH) {
+      const next = lines[i + 1];
+      if (!next || /\s/.test(next) || /^https?:\/\//i.test(next) || contactEmail.safeParse(next).success) break;
+      // A bare word may be a real skill or the end of a path.
+      link += next;
+      const ambiguous = !/[/?#]/.test(next) && [...next].length !== CLASSIC_LINK_WIDTH;
+      if (ambiguous || link.length > 200 || !contactLink.safeParse(link).success) {
+        throw new V2Error("Join split project links on one line before requesting feedback.", 422);
+      }
+      i++;
+      continuations.add(i);
+    }
+  }
+}
+
+// Only the opening contact block may supply profile links.
 function sourceHeaderLinks(text: string) {
   const social: SocialLinks = {};
   const continuations = new Set<number>();
@@ -502,7 +525,8 @@ function sourceHeaderLinks(text: string) {
   const label = /^portfolio(?: url)?\s*:\s*/i;
   const clarify = () => new V2Error("Put one complete HTTP or HTTPS portfolio URL on a single line starting with “Portfolio:”. Join any split URL first.", 422);
   let portfolio: string | undefined;
-  for (let i = 0; i < Math.min(8, lines.length); i++) {
+  let i = 0;
+  for (; i < Math.min(8, lines.length); i++) {
     const heading = employmentText(lines[i].split(/[|:]/, 1)[0] ?? "").replace(/ \d+$/, "");
     if (section.test(lines[i]) || projects.test(heading) || isProjectHeading(heading)) break;
     const fields = normalizeListSeparators(lines[i], true).split("|").map(field => field.trim());
@@ -519,7 +543,7 @@ function sourceHeaderLinks(text: string) {
       // A lone word like "Projects" after a full chunk may be a path
       // suffix or a real heading. Require confirmation before reserving a run.
       if (fields.length === 1 && !label.test(field)) {
-        while ([...lines[i]].length === 96) {
+        while ([...lines[i]].length === CLASSIC_LINK_WIDTH) {
           const next = lines[i + 1];
           if (!next || /[\s:]/.test(next) || contactEmail.safeParse(next).success) break;
           if (!/[/?#]/.test(next) || /[|•·]/.test(next)) throw clarify();
@@ -535,6 +559,7 @@ function sourceHeaderLinks(text: string) {
       portfolio = link;
     }
   }
+  excludeBodyLinkContinuations(lines, i, continuations);
   return {
     links: { portfolio, github: social.github, linkedin: social.linkedin },
     // Exclude path fragments even when Classic wrapped them onto another line.
