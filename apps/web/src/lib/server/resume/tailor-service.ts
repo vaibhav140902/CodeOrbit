@@ -496,10 +496,14 @@ const CLASSIC_LINK_WIDTH = 96;
 
 // Classic also wraps project links after the contact block. Exclude their
 // remaining lines from skill checks without promoting them to profile links.
-function excludeBodyLinkContinuations(lines: string[], start: number, continuations: Set<number>) {
+function readBodyLinks(lines: string[], start: number, continuations: Set<number>) {
+  const body: string[] = [];
   for (let i = start; i < lines.length; i++) {
-    if (!/^https?:\/\/\S+$/i.test(lines[i])) continue;
     let link = lines[i];
+    if (!/^https?:\/\/\S+$/i.test(link)) {
+      body.push(link);
+      continue;
+    }
     while ([...lines[i]].length === CLASSIC_LINK_WIDTH) {
       const next = lines[i + 1];
       if (!next || /\s/.test(next) || /^https?:\/\//i.test(next) || contactEmail.safeParse(next).success) break;
@@ -512,7 +516,9 @@ function excludeBodyLinkContinuations(lines: string[], start: number, continuati
       i++;
       continuations.add(i);
     }
+    body.push(link);
   }
+  return body;
 }
 
 // Only the opening contact block may supply profile links.
@@ -559,12 +565,44 @@ function sourceHeaderLinks(text: string) {
       portfolio = link;
     }
   }
-  excludeBodyLinkContinuations(lines, i, continuations);
+  const body = readBodyLinks(lines, i, continuations);
   return {
+    body,
     links: { portfolio, github: social.github, linkedin: social.linkedin },
     // Exclude path fragments even when Classic wrapped them onto another line.
     skillText: lines.filter((_, index) => !continuations.has(index)).join("\n"),
   };
+}
+
+// A URL elsewhere in the CV (including a different project) cannot verify
+// this project's destination. Compare whole addresses, never URL prefixes.
+function assertProjectLinks(body: string[], entries: TailorResponse["resume"]["projects"]) {
+  for (const project of entries) {
+    const claimed = [project.repoUrl, project.liveUrl].filter((url): url is string => !!url);
+    if (!claimed.length) continue;
+
+    const matches: string[][] = [];
+    for (let i = 0; i < body.length; i++) {
+      const title = body[i].split(/\s+\|\s+/, 1)[0];
+      if (title !== project.name) continue;
+      let next = i + 1;
+      // Classic puts the technology row below titles longer than 48 characters.
+      if (body[i] === title && title.length > 48 &&
+          body[next] === [project.techStack.join(", "), project.date].filter(Boolean).join(" ")) {
+        next++;
+      }
+      const links: string[] = [];
+      while (links.length < 2 && /^https?:\/\/[^\s\\]+$/i.test(body[next] ?? "")) {
+        links.push(body[next++]);
+      }
+      if (links.length) matches.push(links);
+    }
+    if (matches.length !== 1 || claimed.some(url =>
+      !matches[0].includes(url) || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(url) || !contactLink.safeParse(url).success
+    )) {
+      throw new V2Error("Could not verify a project link. Put each full HTTP or HTTPS URL on its own line immediately below the project title.", 422);
+    }
+  }
 }
 
 // A name, mailbox or link is not evidence of a skill. Keep a boundary
@@ -663,6 +701,7 @@ async function callGeminiAtsTailor(input: TailorRequest): Promise<TailorResponse
     "HARD RULES (violating any rule invalidates the output):",
     "1. ZERO HALLUCINATION: NEVER invent metrics, percentages, latencies, revenue figures, user counts, employers, projects, degrees, or dates absent from RESUME_DATA.",
     "1a. For experience, copy the role, company, location and both dates from one position under an explicit experience, employment or internship heading in RESUME_DATA. Preserve date precision. Never turn projects or education into jobs. Use experience: [] when there is no supported employment.",
+    "1b. Copy project names exactly. Only include a link from that same project. Join wrapped URL lines without adding spaces. Omit uncertain links.",
     "2. ACTION VERBS & ALIGNMENT: Strengthen bullet phrasing using crisp engineering action verbs and incorporate terminology from JOB_DESCRIPTION ONLY where truthful to RESUME_DATA.",
     "3. 1-PAGE FRESHER CONCISENESS: Trim filler words. Keep summary <= 2 lines (or omit if redundant), bullets 1–2 lines max, copy skill items and project technologies verbatim from RESUME_DATA. No minimum skill count beyond the schema. Keep missing skills out of all resume fields.",
     "4. STANDARD ATS HEADINGS ONLY: Structured into header, optional summary, education, experience, projects, skills, and optional achievements. No photo, DOB, or full street address in header.",
@@ -762,10 +801,11 @@ export async function tailorResumeWithAi(
   const normalizedResume = input.resumeText.replace(/\r\n/g, "\n").trim();
   const normalizedJd = input.jobDescription.replace(/\r\n/g, "\n").trim();
   const email = sourceEmail(normalizedResume);
-  const { links, skillText } = sourceHeaderLinks(normalizedResume);
+  const { links, skillText, body } = sourceHeaderLinks(normalizedResume);
   // Recheck prior results too. Never trust a model or saved job for these fields.
   const verified = (data: TailorResponse): TailorResponse => {
     assertTailorEvidence(input, data, skillText);
+    assertProjectLinks(body, data.resume.projects);
     const header = { ...data.resume.header, email, ...links };
     return { ...data, resume: { ...data.resume, header } };
   };

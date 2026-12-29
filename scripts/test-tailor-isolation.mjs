@@ -438,7 +438,8 @@ for (const [field, invent] of [
       projectLink.slice(0, 96).padEnd(192, "a") + "go/intro",
     ]) {
       const draft = projectInput(link);
-      const grounded = result => { result.resume.projects[0].repoUrl = link; };
+      const grounded = result => Object.assign(result.resume.projects[0],
+        { name: "Transit Atlas", techStack: ["JavaScript"], repoUrl: link });
       const stale = sampleResult();
       invent(stale);
       const saved = fixture(true, false, grounded, stale);
@@ -458,6 +459,62 @@ for (const [field, invent] of [
     }
   });
 }
+
+for (const field of ["repoUrl", "liveUrl"]) {
+  for (const [change, source, wrong] of [
+    ["truncated", projectLink, projectLink.slice(0, 96)],
+    ["substituted", "https://example.invalid/map", "https://example.invalid/other"],
+    ["swapped", projectLink, "https://example.invalid/library"],
+  ]) {
+    test("reject " + change + " " + field + " before saving and on replay", async () => {
+      const draft = projectInput(source);
+      if (change === "swapped") {
+        draft.resumeText = draft.resumeText.replace("Skills:", "Library | Java\n" + wrong + "\n- Built library search.\nSkills:");
+      }
+      const setLinks = swap => result => {
+        const library = result.resume.projects[0];
+        const atlas = { name: "Transit Atlas", techStack: ["JavaScript"], bullets: ["Mapped fictional routes."] };
+        atlas[field] = swap ? wrong : source;
+        library[field] = swap ? source : wrong;
+        result.resume.projects = change === "swapped" ? [library, atlas] : [atlas];
+      };
+      const stale = sampleResult();
+      setLinks(true)(stale);
+      const saved = fixture(true, false, undefined, stale);
+      await assert.rejects(saved("mira", draft), { status: 422, message: /project link/i });
+      assert.equal(saved.stats().calls, 0);
+      for (const persistent of [false, true]) {
+        const tailor = fixture(persistent, false, setLinks(true), undefined, setLinks(false));
+        await assert.rejects(tailor("mira", draft), { status: 422, message: /project link/i });
+        assert.equal(tailor.stats().saved.length, 0);
+        const retry = await tailor("mira", draft);
+        assert.equal(retry.cached, false);
+        assert.equal(retry.resume.projects.at(-1)[field], source);
+        const repeat = await tailor("mira", draft);
+        assert.equal(repeat.cached, true);
+        assert.deepEqual(repeat.resume.projects, retry.resume.projects);
+        assert.equal(tailor.stats().calls, 2);
+      }
+    });
+  }
+}
+
+test("retain both links after a long Classic title and reject a header-only link", async () => {
+  const name = "Transit Atlas for fictional campus transport services";
+  const website = "https://example.invalid/map";
+  const profile = "https://example.invalid/profile";
+  const draft = projectInput(projectLink);
+  draft.resumeText = draft.resumeText.replace("Summary", profile + "\nSummary")
+    .replace("Transit Atlas | JavaScript", name + "\nJavaScript")
+    .replace("- Mapped", website + "\n- Mapped");
+  const add = liveUrl => result => Object.assign(result.resume.projects[0],
+    { name, techStack: ["JavaScript"], repoUrl: projectLink, liveUrl });
+  const tailor = fixture(false, false, add(profile), undefined, add(website));
+  await assert.rejects(tailor("mira", draft), { status: 422, message: /project link/i });
+  const retry = await tailor("mira", draft);
+  assert.equal(retry.resume.projects[0].repoUrl, projectLink);
+  assert.equal(retry.resume.projects[0].liveUrl, website);
+});
 
 test("a full-width project link leaves the following bullet and separate links intact", async () => {
   const link = projectLink.slice(0, 96);
