@@ -464,6 +464,23 @@ function startsOtherContact(field: string): boolean {
     || /^(?:references?|referees?|mentors?|supervisors?|emergency contact)\s/i.test(role);
 }
 
+// Normalize list separators outside links only. Splitting a portfolio path
+// such as /map·go/intro would both shorten the link and invent a Go match.
+function normalizeListSeparators(text: string, header = false): string {
+  return text.replace(/https?:\/\/[^\s|<>]+|[•·]/gi, token => {
+    if (token.length === 1) return "|";
+    if (!header) return token;
+
+    // In compact headers a new contact can start without a space.
+    // Never append a separate mailbox or profile to the portfolio.
+    return token.replace(/[•·]([^•·]*)/g, (part, next: string) => {
+      const boundary = !next || next.endsWith(":") || /^https?:\/\//i.test(next)
+        || readSocialProfile(next, undefined, "") || contactEmail.safeParse(next).success;
+      return boundary ? "|" + next : part;
+    });
+  });
+}
+
 // Read only the opening contact block, excluding projects and the JD.
 function sourceHeaderLinks(text: string) {
   const social: SocialLinks = {};
@@ -477,7 +494,7 @@ function sourceHeaderLinks(text: string) {
   for (let i = 0; i < Math.min(8, lines.length); i++) {
     const heading = employmentText(lines[i].split(/[|:]/, 1)[0] ?? "").replace(/ \d+$/, "");
     if (section.test(lines[i]) || projects.test(heading) || isProjectHeading(heading)) break;
-    const fields = lines[i].split(/[|•·]/).map(field => field.trim());
+    const fields = normalizeListSeparators(lines[i], true).split("|").map(field => field.trim());
     const followingLine = lines[i + 1] ?? "";
     const continuation = section.test(followingLine) || startsOtherContact(followingLine) ? "" : followingLine;
     for (const [index, field] of fields.entries()) {
@@ -521,8 +538,8 @@ function skillEvidence(text: string, fullName?: string): string {
   // Keep compact ASP.NET/C# lists intact. Commas separate skill names, but
   // a slash can start a URL path, so only allow the known SQL suffix there.
   const dotNetStack = /^asp\.net\/c#(?:\/sql)?(?:,[a-z]\w*(?:#|\+\+)?)*[.,;:!?]*$/i;
-  const parts = text.normalize("NFKC").trim()
-    .replace(/[^\s|•·<>]+/gu, token => {
+  const parts = normalizeListSeparators(text.normalize("NFKC").trim())
+    .replace(/[^\s|<>]+/gu, token => {
       // Keep any skill before a parenthesized link, but discard the entire
       // link, including path segments inside parentheses or brackets.
       for (const part of token.matchAll(/[^()[\]]+/g)) {

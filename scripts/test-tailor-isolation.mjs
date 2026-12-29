@@ -503,6 +503,53 @@ for (const [field, header, term, claim] of [
   });
 }
 
+for (const separator of ["·", "•"]) {
+  const url = "https://portfolio.example.invalid/projects/map" + separator + "sql/intro";
+  test("preserve the inline separator " + separator + " in fresh and saved portfolio links", async () => {
+    const stale = sampleResult();
+    stale.resume.header.portfolio = url.split(separator)[0];
+    for (const link of [url, url.replace(separator, encodeURIComponent(separator))]) {
+      const draft = portfolioDraft("Pune" + separator + "Portfolio: " + link + " | GitHub: https://github.com/mira");
+      draft.resumeText = draft.resumeText.replace("Java and SQL", "Java" + separator + "SQL");
+      for (const tailor of [fixture(true), fixture(true, false, undefined, stale)]) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const { resume } = await tailor("mira", draft);
+          assert.equal(resume.header.portfolio, link);
+          assert.equal(resume.header.github, "https://github.com/mira");
+        }
+      }
+    }
+  });
+
+  test("keep adjacent contacts outside a portfolio with an inline separator " + separator, async () => {
+    for (const contact of [github, "GitHub: " + github, "github.com/mira", "Mentor: Demo | " + github]) {
+      const line = [url, email, contact].join(separator);
+      const draft = { ...input, resumeText: ["Mira Demo", line, "Projects", input.resumeText].join("\n") };
+      const { resume } = await fixture(false)("mira", draft);
+      assert.equal(resume.header.portfolio, url);
+      assert.equal(resume.header.email, email);
+      assert.equal(resume.header.github, contact.startsWith("Mentor") ? undefined : contact.replace("GitHub: ", ""));
+    }
+  });
+
+  for (const field of ["resumeText", "jobDescription"]) {
+    test("exclude SQL after an inline separator " + separator + " inside a URL in " + field, async () => {
+      const draft = { ...input, [field]: input[field].replace("SQL", url) };
+      const stored = fixture(true, false, undefined, sampleResult());
+      await assert.rejects(stored("mira", draft), { status: 422, message: /skill or keyword/ });
+      assert.equal(stored.stats().calls, 0);
+      for (const persistent of [false, true]) {
+        const tailor = fixture(persistent);
+        await assert.rejects(tailor("mira", draft), { status: 422, message: /skill or keyword/ });
+        assert.equal(tailor.stats().saved.length, 0);
+        const corrected = { ...draft, [field]: draft[field] + " Skills: SQL" };
+        assert.equal((await tailor("mira", corrected)).cached, false);
+        assert.equal((await tailor("mira", corrected)).cached, true);
+      }
+    });
+  }
+}
+
 test("a link following a genuine skill does not hide the skill", async () => {
   const draft = { ...input, resumeText: "Mira Demo\nSkills: Java(https://example.invalid/demo), SQL\nBuilt the transit planner." };
   assert.equal((await fixture(false)("mira", draft)).cached, false);
