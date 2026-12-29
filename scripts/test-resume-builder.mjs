@@ -159,6 +159,84 @@ try {
     assert.ok(revised.includes(portfolio), "Downloaded PDF changed or clipped the portfolio URL");
     assert.doesNotMatch(revised, /example\.invalid\/(library|portfolio)/);
 
+    // A clipboard paste must preserve the complete destination, even when it is too long to export.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    const paste = async (input, value) => {
+      await input.fill("");
+      await input.focus();
+      await page.evaluate(text => navigator.clipboard.writeText(text), value);
+      await page.keyboard.press("Control+v");
+      assert.equal((await input.inputValue()).trim(), value.trim(), "Clipboard paste lost content");
+    };
+    const assertLengthError = async (input, limit) => {
+      const before = requests.length;
+      const pasted = await input.inputValue();
+      await submit();
+      await page.getByRole("alert").filter({ hasText: new RegExp(limit + " characters or fewer") }).waitFor();
+      assert.equal(await input.inputValue(), pasted);
+      assert.equal(await input.getAttribute("aria-invalid"), "true");
+      assert.equal(await input.evaluate(element => element === document.activeElement), true);
+      assert.equal(requests.length, before, "Overlong field sent a draft");
+    };
+
+    // A paste can add whitespace around a valid contact at the boundary.
+    const contacts = [
+      ["Email", "email", 120, length => "a".repeat(55) + "@" + "b".repeat(length - 72) + ".example.invalid"],
+      ["Phone", "phone", 40, length => "+00 00000 00000 (office) extension " + "1234567".slice(0, length - 35)],
+    ];
+    for (const [label, key, limit, valueAt] of contacts) {
+      const input = field(label);
+      const previousValue = await input.inputValue();
+      for (const length of [limit + 1, limit + 2]) {
+        await paste(input, valueAt(length));
+        await assertLengthError(input, limit);
+      }
+      for (const [length, padded] of [[limit - 1, false], [limit, false], [limit, true]]) {
+        const corrected = valueAt(length);
+        assert.equal(corrected.length, length);
+        await paste(input, padded ? " " + corrected : corrected);
+        assert.equal(await page.getByRole("alert").count(), 0);
+        assert.ok((await preview.innerText()).includes(corrected));
+        const before = requests.length;
+        const updatedPdf = await downloadText();
+        assert.equal(requests.length, before + 1);
+        assert.equal(requests.at(-1).postDataJSON().resume.header[key], corrected);
+        assert.ok(updatedPdf.replace(/\r?\n/g, "").includes(corrected), label + " changed in the PDF");
+      }
+      await input.fill(previousValue);
+    }
+
+    const urlFields = [
+      ["Portfolio URL", "portfolio"],
+      ["GitHub URL", "github"],
+      ["LinkedIn URL", "linkedin"],
+      ["Project URL", "repoUrl"],
+    ];
+    for (const [label, key] of urlFields) {
+      const input = field(label);
+      const prefix = "https://example.invalid/" + key + "/";
+      const destination = (length, id) => prefix.padEnd(length - id.length - 1, "a") + "/" + id;
+      for (const [length, id] of [[201, "123"], [202, "1234"]]) {
+        const pasted = destination(length, id);
+        await paste(input, pasted);
+        await assertLengthError(input, 200);
+      }
+
+      for (const [length, id, padded] of [[199, "123", false], [200, "1234", false], [200, "5678", true]]) {
+        const corrected = destination(length, id);
+        await paste(input, padded ? " " + corrected : corrected);
+        assert.equal(await page.getByRole("alert").count(), 0);
+        assert.ok((await preview.innerText()).includes(corrected));
+        const before = requests.length;
+        const updatedPdf = (await downloadText()).replace(/\r?\n/g, "");
+        assert.equal(requests.length, before + 1);
+        const submitted = requests.at(-1).postDataJSON().resume;
+        assert.equal(key === "repoUrl" ? submitted.projects[0].repoUrl : submitted.header[key], corrected);
+        assert.ok(updatedPdf.includes(corrected), label + " changed the corrected destination");
+      }
+    }
+    await field("Project URL").fill(project);
+
     // A list of 12 valid skills must survive native input, preview, POST and PDF.
     const skillInput = field("Skills, separated by commas");
     const fullSkills = Array.from("ABCDEFGHIJKL", letter =>
