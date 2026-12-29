@@ -518,9 +518,9 @@ function sourceHeaderLinks(text: string) {
 // where a contact was removed so phrases can't match across it.
 function skillEvidence(text: string, fullName?: string): string {
   const bareLink = /^(?:[\w-]+:)?[\w-]+(?:\.[\w-]+)*\.(?!js\/)[a-z]{2,}[/?#]/i;
-  // ASP.NET/C# resembles a bare domain with a path. Only exempt the stack
-  // itself, never a qualified URL or a stack followed by more path segments.
-  const dotNetStack = /^asp\.net\/c#[.,;:!?]*$/i;
+  // Keep compact ASP.NET/C# lists intact. Commas separate skill names, but
+  // a slash can start a URL path, so only allow the known SQL suffix there.
+  const dotNetStack = /^asp\.net\/c#(?:\/sql)?(?:,[a-z]\w*(?:#|\+\+)?)*[.,;:!?]*$/i;
   const parts = text.normalize("NFKC").trim()
     .replace(/[^\s|•·<>]+/gu, token => {
       // Keep any skill before a parenthesized link, but discard the entire

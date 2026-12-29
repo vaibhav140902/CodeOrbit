@@ -524,6 +524,35 @@ test("exclude a parenthesized path from JD matches even when the CV lists the sk
 });
 
 for (const field of ["resumeText", "jobDescription"]) {
+  for (const stack of ["ASP.NET/C#,SQL", "ASP.NET/C#/SQL", "ASP.NET/C#,SQL,TypeScript"]) {
+    test("verify compact " + stack + " in " + field + " on fresh and cached results", async () => {
+      const draft = { ...input, [field]: input[field].replace("SQL", stack) };
+      const addStack = result => {
+        if (field === "resumeText") result.resume.skills[0].items = ["Java", ...stack.split(",")];
+      };
+      const tailor = fixture(true, false, addStack);
+      for (const cached of [false, true]) {
+        const result = await tailor("mira", draft);
+        assert.equal(result.cached, cached);
+        assert.deepEqual([...result.matchedKeywords], ["Java", "SQL"]);
+      }
+      assert.equal(tailor.stats().calls, 1);
+    });
+
+    test("reject SQL supplied only by a stack URL in " + field + " for " + stack, async () => {
+      for (const link of ["https://" + stack, "example.invalid/" + stack, stack + "/guide"]) {
+        const draft = { ...input, [field]: input[field].replace("SQL", link) };
+        const stored = fixture(true, false, undefined, sampleResult());
+        await assert.rejects(stored("mira", draft), { status: 422 });
+        assert.equal(stored.stats().calls, 0);
+        const fresh = fixture(true);
+        await assert.rejects(fresh("mira", draft), { status: 422 });
+        assert.equal(fresh.stats().saved.length, 0);
+        assert.equal((await fresh("mira", input)).cached, false);
+      }
+    });
+  }
+
   test("accept ASP.NET and C# with either slash spacing in " + field, async () => {
     for (const pair of ["ASP.NET/C#", "ASP.NET / C#"]) {
       const draft = {
