@@ -155,8 +155,23 @@ function ClassicJobHeading({ job }: { job: ResumeData["experience"][number] }) {
   return lines.map((line, index) => <ClassicLine key={index} value={line} bold={index === 0} />);
 }
 
+// Break compact lists at separators without inventing hyphens (GitLab → Git- / Lab).
+// A 50-character run fits even wide 9 pt glyphs in a Classic bullet and
+// leaves room for a full 45-character skill plus its separator.
+function classicWordParts(word: string) {
+  const maxRun = 50;
+  const parts = [];
+  for (const item of word.split(/(?<=[,;])/u)) {
+    for (let start = 0; start < item.length; start += maxRun) {
+      parts.push({ string: item.slice(start, start + maxRun), hyphen: null });
+    }
+  }
+  return parts;
+}
+
 function ResumePdfDocument({ resume, template }: { resume: ResumeData; template: TemplateId }) {
   const styles = createStyles(template);
+  const wrapBody = template === "classic" ? classicWordParts : undefined;
   // Keep the original heading for short names. Beyond 28 characters,
   // wide 18 pt glyphs can exceed the available width.
   const fullName = resume.header.fullName;
@@ -193,7 +208,9 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
         {resume.summary ? (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Summary</Text>
-            <Text style={template === "classic" ? styles.summaryText : styles.bulletText}>{resume.summary}</Text>
+            <Text style={template === "classic" ? styles.summaryText : styles.bulletText} hyphenationCallback={wrapBody}>
+              {resume.summary}
+            </Text>
           </View>
         ) : null}
 
@@ -258,7 +275,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
                 {exp.bullets.map((bullet, bIdx) => (
                   <View key={bIdx} style={styles.bulletRow}>
                     <Text style={styles.bulletDot}>-</Text>
-                    <Text style={styles.bulletText}>{bullet}</Text>
+                    <Text style={styles.bulletText} hyphenationCallback={wrapBody}>{bullet}</Text>
                   </View>
                 ))}
               </View>
@@ -275,7 +292,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
                   <>
                     <ClassicLine value={proj.name} bold />
                     <View style={styles.rowBetween}>
-                      <Text style={styles.italic}>{proj.techStack.join(", ")}</Text>
+                      <Text style={styles.italic} hyphenationCallback={wrapBody}>{proj.techStack.join(", ")}</Text>
                       {proj.date ? <Text style={styles.dateText}>{proj.date}</Text> : null}
                     </View>
                   </>
@@ -297,7 +314,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
                 {proj.bullets.map((bullet, bIdx) => (
                   <View key={bIdx} style={styles.bulletRow}>
                     <Text style={styles.bulletDot}>-</Text>
-                    <Text style={styles.bulletText}>{bullet}</Text>
+                    <Text style={styles.bulletText} hyphenationCallback={wrapBody}>{bullet}</Text>
                   </View>
                 ))}
               </View>
@@ -309,7 +326,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Technical Skills</Text>
             {resume.skills.map((group, idx) => (
-              <Text key={idx} style={styles.skillRow}>
+              <Text key={idx} style={styles.skillRow} hyphenationCallback={wrapBody}>
                 <Text style={styles.bold}>{group.category}: </Text>
                 {group.items.join(", ")}
               </Text>
@@ -323,7 +340,7 @@ function ResumePdfDocument({ resume, template }: { resume: ResumeData; template:
             {resume.achievements.map((ach, idx) => (
               <View key={idx} style={styles.bulletRow}>
                 <Text style={styles.bulletDot}>-</Text>
-                <Text style={styles.bulletText}>{ach}</Text>
+                <Text style={styles.bulletText} hyphenationCallback={wrapBody}>{ach}</Text>
               </View>
             ))}
           </View>

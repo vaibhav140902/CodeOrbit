@@ -239,3 +239,23 @@ for (const [summary, fields, heading, entry] of [
   }
 }
 console.log("PASS Classic summary spacing before skills, education and projects");
+
+// D-29-skill-hyphenation: a synthetic "Git-" at the end of a line can
+// turn GitLab into standalone Git evidence when the PDF is uploaded again.
+for (const skill of ["GitLab", "MongoDB"]) {
+  const stack = "JavaScript,React,Node.js,Python,Django,Flask,PostgreSQL," + skill + ",Redis";
+  const summary = "Completed a full stack course using these tools and languages: " + stack;
+  const highlight = "Built a route planner and tested it with sample routes. Used " + stack;
+  const job = { ...internship, bullets: [highlight] };
+  const result = await post(JSON.stringify({
+    ...payload,
+    resume: {
+      ...resume, summary, experience: [job],
+      projects: [{ ...routeProject, bullets: [highlight, "Used Git for end-to-end tests."] }],
+    },
+  }), 200, "application/json", resume.header.fullName, [job]);
+  assert.equal(result.text.split(skill).length - 1, 3, "Split " + skill + " in Classic text");
+  assert.equal(result.text.replace(/\s/g, "").split(stack).length - 1, 3, "Changed list contents");
+  assert.ok(result.text.includes("Used Git for end-to-end tests."));
+}
+console.log("PASS intact Classic skills in summary, work and project highlights");
