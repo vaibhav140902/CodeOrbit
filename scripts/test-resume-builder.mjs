@@ -371,6 +371,41 @@ try {
     await rejectLists(workHighlights, invalidHighlights, /1–6 highlights/);
     await click("Remove work experience 1");
 
+    // Individually valid fields can exceed the request limit in UTF-8.
+    const largeHighlights = Array(6).fill("€".repeat(320)).join("\n");
+    for (let i = 1; i <= 6; i++) {
+      if (i > 1) await click("Add project");
+      const projectRow = page.getByRole("group", { name: "Projects " + i, exact: true });
+      await projectRow.getByLabel("Project name").fill("Fictional coursework " + i);
+      await projectRow.getByLabel("Technologies, separated by commas").fill("SQL");
+      await projectRow.getByLabel("Highlights, one per line").fill(largeHighlights);
+
+      await click("Add experience");
+      const workRow = page.getByRole("group", { name: "Work experience " + i, exact: true });
+      await workRow.getByLabel("Role").fill("Fictional trainee " + i);
+      await workRow.getByLabel("Company").fill("Fictional Workshop");
+      await workRow.getByLabel("Start date").fill("Jun 2026");
+      await workRow.getByLabel("End date").fill("Jul 2026");
+      await workRow.getByLabel("Highlights, one per line").fill(largeHighlights);
+    }
+    const beforeOversize = requests.length;
+    await submit();
+    await page.getByRole("alert").filter({ hasText: "larger than 64 KiB" }).waitFor();
+    assert.equal(requests.length, beforeOversize, "Oversized draft reached the endpoint");
+    const lastWork = page.getByRole("group", { name: "Work experience 6", exact: true });
+    assert.equal(await lastWork.getByLabel("Highlights, one per line").inputValue(), largeHighlights);
+
+    for (let i = 6; i >= 1; i--) {
+      await click("Remove work experience " + i);
+      if (i > 1) await click("Remove projects " + i);
+    }
+    await projectHighlights.fill("Mapped the revised fictional bus route.");
+    const recoveredText = await downloadText();
+    assert.match(recoveredText, /Mapped the revised fictional bus route\./);
+    assert.doesNotMatch(recoveredText, /Fictional Workshop|€/);
+    assert.equal(requests.length, beforeOversize + 1);
+    assert.deepEqual(requests.at(-1).postDataJSON().resume.experience, []);
+
     // Simulate a response that stalls after its headers arrive.
     await page.clock.install();
     await page.evaluate(() => {
