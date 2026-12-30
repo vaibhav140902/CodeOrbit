@@ -161,7 +161,10 @@ function ClassicJobHeading({ job }: { job: ResumeData["experience"][number] }) {
 function classicWordParts(word: string) {
   const maxRun = 50;
   const parts = [];
-  for (const item of word.split(/(?<=[,;])/u)) {
+  // Only break on slashes in long runs so CI/CD and similar short terms stay whole.
+  const items = word.split(/(?<=[,;|·•])/u)
+    .flatMap(item => item.length > maxRun ? item.split(/(?<=\/)/u) : [item]);
+  for (const item of items) {
     for (let start = 0; start < item.length; start += maxRun) {
       parts.push({ string: item.slice(start, start + maxRun), hyphen: null });
     }
